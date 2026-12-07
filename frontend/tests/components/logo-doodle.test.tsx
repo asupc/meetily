@@ -5,12 +5,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // Load originals before mocking, then load consumers after their native/UI boundaries are mocked.
 const originals = await Promise.all([
   '@tauri-apps/api/core',
-  '../../src/components/ui/dialog',
-  '../../src/components/About',
   'next/image',
   'next/navigation',
   '../../src/contexts/RecordingStateContext',
-  '../../src/lib/analytics',
 ].map(async path => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -24,11 +21,6 @@ mock.module('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => `asset://localhost${path}`,
   invoke,
 }));
-const Container = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
-mock.module('../../src/components/ui/dialog', () => ({
-  Dialog: Container, DialogContent: Container, DialogTitle: Container, DialogTrigger: Container,
-}));
-mock.module('../../src/components/About', () => ({ About: () => null }));
 mock.module('next/image', () => ({
   default: ({ priority, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { priority?: boolean }) => <img {...props} />,
 }));
@@ -36,7 +28,6 @@ mock.module('next/navigation', () => ({ usePathname: () => '/', useRouter: () =>
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   useRecordingState: () => ({ isRecording: false }),
 }));
-mock.module('../../src/lib/analytics', () => ({ default: { trackBackendConnection() {} } }));
 const { default: Logo } = await import('../../src/components/Logo');
 const { SidebarProvider, useSidebar } = await import('../../src/components/Sidebar/SidebarProvider');
 
@@ -58,6 +49,7 @@ afterEach(async () => {
 test('collapsed logo uses the bundled pencil without a doodle', async () => {
   await act(async () => { renderer = create(<Logo isCollapsed doodlePath={null} />); });
   expect(renderer!.root.findByType('img').props.src).toBe('/logo-collapsed.png');
+  expect(renderer!.root.findAllByType('button')).toHaveLength(0);
   expect(JSON.stringify(renderer!.toJSON())).not.toContain('asset://');
 });
 
@@ -80,8 +72,8 @@ test('a new doodle path retries after an image failure', async () => {
 test('expanded logo keeps its text even when a doodle is available', async () => {
   await act(async () => { renderer = create(<Logo isCollapsed={false} doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
   expect(renderer!.root.findAllByType('img')).toHaveLength(0);
-  expect(renderer!.root.findByType('button').props['aria-label']).toBe('关于 Meetily');
-  expect(renderer!.root.findByType('button').findByType('span').children).toEqual(['Meetily']);
+  expect(renderer!.root.findAllByType('button')).toHaveLength(0);
+  expect(renderer!.root.findByType('span').children).toEqual(['Meetily']);
 });
 
 for (const failedYesterday of [false, true]) {
