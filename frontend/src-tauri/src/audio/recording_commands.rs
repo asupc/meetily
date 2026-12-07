@@ -46,6 +46,7 @@ pub use super::transcription::TranscriptUpdate;
 
 // Simple recording state tracking
 static IS_RECORDING: AtomicBool = AtomicBool::new(false);
+static LIVE_TRANSCRIPTION_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 static START_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -124,8 +125,12 @@ fn take_for_stop<'a, T>(
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
 /// the mic-recovery budget already exhausted).
-fn finalize_recording_start() {
-    info!("🔍 Setting IS_RECORDING to true and resetting SPEECH_DETECTED_EMITTED");
+fn finalize_recording_start(live_transcription: bool) {
+    info!(
+        "🔍 Setting IS_RECORDING to true (live_transcription={}) and resetting SPEECH_DETECTED_EMITTED",
+        live_transcription
+    );
+    LIVE_TRANSCRIPTION_ACTIVE.store(live_transcription, Ordering::SeqCst);
     IS_RECORDING.store(true, Ordering::SeqCst);
     MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst); // fresh mic-recovery budget per session
     reset_speech_detected_flag(); // reset speech-detected emit latch for the new session
@@ -456,23 +461,22 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         ));
     }
 
-    // Validate that transcription models are available before starting recording
-    info!("🔍 Validating transcription model availability before starting recording...");
-    if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
-        error!("Model validation failed: {}", validation_error);
-
-        // Emit error event for frontend - actionable: false to show toast instead of modal
-        // (download progress is already shown in top-right toast)
-        let _ = app.emit("transcription-error", serde_json::json!({
-            "error": validation_error,
-            "userMessage": format!("无法开始录音：{}", validation_error),
-            "actionable": false,
-            "phase": "startup"
-        }));
-
-        return Err(validation_error);
-    }
-    info!("✅ Transcription model validation passed");
+    // Check whether a transcription model is available. If not, allow recording in audio-only
+    // mode so the user can transcribe the saved recording afterward.
+    info!("🔍 Checking transcription model availability before starting recording...");
+    let live_transcription_enabled = match transcription::validate_transcription_model_ready(&app).await {
+        Ok(()) => {
+            info!("✅ Transcription model validation passed; live transcription enabled");
+            true
+        }
+        Err(validation_error) => {
+            info!(
+                "ℹ️ No transcription model ready ({}); proceeding in audio-only recording mode",
+                validation_error
+            );
+            false
+        }
+    };
 
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
@@ -543,9 +547,12 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
+    // Ensure audio is always persisted when recording without live transcription
+    let effective_auto_save = auto_save || !live_transcription_enabled;
+
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     let transcription_receiver = manager
-        .start_recording(microphone_device, system_device, auto_save)
+        .start_recording(microphone_device, system_device, effective_auto_save)
         .await
         .map_err(|error| map_recording_start_error(&app, error))?;
 
@@ -584,11 +591,16 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Flip recording live + reset per-session flags (speech-detected latch,
     // mic-recovery budget). Shared with the other start path — see helper.
-    finalize_recording_start();
+    finalize_recording_start(live_transcription_enabled);
     drop(engine_lifecycle_guard);
 
-    // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    // Start parallel transcription task when a model is ready, or drain the VAD channel
+    // in audio-only mode so recording and graceful shutdown stay unaffected.
+    let task_handle = if live_transcription_enabled {
+        transcription::start_transcription_task(app.clone(), transcription_receiver)
+    } else {
+        transcription::start_audio_only_drain_task(transcription_receiver)
+    };
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -597,7 +609,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     // CRITICAL: Listen for transcript-update events and save to recording manager
     // This enables transcript history persistence for page reload sync
     // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
+    if live_transcription_enabled {
         use tauri::Listener;
         let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
             // Parse the transcript update from the event payload
@@ -629,9 +641,10 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
-        "message": "录音已开始（并行处理）",
+        "message": if live_transcription_enabled { "录音已开始（并行处理）" } else { "录音已开始（纯录音模式）" },
         "devices": ["默认麦克风", "默认系统音频"],
-        "workers": 3
+        "workers": if live_transcription_enabled { 3 } else { 0 },
+        "live_transcription": live_transcription_enabled
     })).map_err(|e| e.to_string())?;
 
     // Update tray menu to reflect recording state
@@ -685,23 +698,22 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         ));
     }
 
-    // Validate that transcription models are available before starting recording
-    info!("🔍 Validating transcription model availability before starting recording...");
-    if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
-        error!("Model validation failed: {}", validation_error);
-
-        // Emit error event for frontend - actionable: false to show toast instead of modal
-        // (download progress is already shown in top-right toast)
-        let _ = app.emit("transcription-error", serde_json::json!({
-            "error": validation_error,
-            "userMessage": format!("无法开始录音：{}", validation_error),
-            "actionable": false,
-            "phase": "startup"
-        }));
-
-        return Err(validation_error);
-    }
-    info!("✅ Transcription model validation passed");
+    // Check whether a transcription model is available. If not, allow recording in audio-only
+    // mode so the user can transcribe the saved recording afterward.
+    info!("🔍 Checking transcription model availability before starting recording...");
+    let live_transcription_enabled = match transcription::validate_transcription_model_ready(&app).await {
+        Ok(()) => {
+            info!("✅ Transcription model validation passed; live transcription enabled");
+            true
+        }
+        Err(validation_error) => {
+            info!(
+                "ℹ️ No transcription model ready ({}); proceeding in audio-only recording mode",
+                validation_error
+            );
+            false
+        }
+    };
 
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
@@ -759,9 +771,12 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
+    // Ensure audio is always persisted when recording without live transcription
+    let effective_auto_save = auto_save || !live_transcription_enabled;
+
     // Start recording with specified devices and auto_save setting
     let transcription_receiver = manager
-        .start_recording(mic_device, system_device, auto_save)
+        .start_recording(mic_device, system_device, effective_auto_save)
         .await
         .map_err(|error| map_recording_start_error(&app, error))?;
 
@@ -800,11 +815,16 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Flip recording live + reset per-session flags (speech-detected latch,
     // mic-recovery budget). Shared with the other start path — see helper.
-    finalize_recording_start();
+    finalize_recording_start(live_transcription_enabled);
     drop(engine_lifecycle_guard);
 
-    // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    // Start parallel transcription task when a model is ready, or drain the VAD channel
+    // in audio-only mode so recording and graceful shutdown stay unaffected.
+    let task_handle = if live_transcription_enabled {
+        transcription::start_transcription_task(app.clone(), transcription_receiver)
+    } else {
+        transcription::start_audio_only_drain_task(transcription_receiver)
+    };
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -813,7 +833,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // CRITICAL: Listen for transcript-update events and save to recording manager
     // This enables transcript history persistence for page reload sync
     // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
+    if live_transcription_enabled {
         use tauri::Listener;
         let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
             // Parse the transcript update from the event payload
@@ -845,12 +865,13 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
-        "message": "录音已开始（自定义设备，并行处理）",
+        "message": if live_transcription_enabled { "录音已开始（自定义设备，并行处理）" } else { "录音已开始（自定义设备，纯录音模式）" },
         "devices": [
             mic_device_name.unwrap_or_else(|| "默认麦克风".to_string()),
             system_device_name.unwrap_or_else(|| "默认系统音频".to_string())
         ],
-        "workers": 3
+        "workers": if live_transcription_enabled { 3 } else { 0 },
+        "live_transcription": live_transcription_enabled
     })).map_err(|e| e.to_string())?;
 
     // Update tray menu to reflect recording state
@@ -948,159 +969,177 @@ async fn stop_recording_for_session<R: Runtime>(
         }
     }
 
-    // Step 2: Signal transcription workers to finish processing ALL queued chunks
-    let _ = app.emit(
-        "recording-shutdown-progress",
-        serde_json::json!({
-            "stage": "processing_transcripts",
-            "message": "正在处理剩余的转录块…",
-            "progress": 40
-        }),
-    );
+    // Capture whether this session had live transcription enabled before resetting
+    let had_live_transcription = LIVE_TRANSCRIPTION_ACTIVE.swap(false, Ordering::SeqCst);
 
-    // Wait for transcription task with enhanced progress monitoring (NO TIMEOUT - we must process all chunks)
+    // Step 2: Signal transcription workers (or audio-only drain task) to finish
+    if had_live_transcription {
+        let _ = app.emit(
+            "recording-shutdown-progress",
+            serde_json::json!({
+                "stage": "processing_transcripts",
+                "message": "正在处理剩余的转录块…",
+                "progress": 40
+            }),
+        );
+    }
+
+    // Wait for transcription / drain task
     let transcription_task = {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         global_task.take()
     };
 
     if let Some(task_handle) = transcription_task {
-        info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
+        if had_live_transcription {
+            info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
 
-        // Enhanced progress monitoring during shutdown
-        let progress_app = app.clone();
-        let progress_task = tokio::spawn(async move {
-            let last_update = std::time::Instant::now();
+            // Enhanced progress monitoring during shutdown
+            let progress_app = app.clone();
+            let progress_task = tokio::spawn(async move {
+                let last_update = std::time::Instant::now();
 
-            loop {
-                tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                loop {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-                // Emit periodic progress updates during shutdown
-                let elapsed = last_update.elapsed().as_secs();
-                let _ = progress_app.emit(
-                    "recording-shutdown-progress",
-                    serde_json::json!({
-                        "stage": "processing_transcripts",
-                        "message": format!("正在处理转录…（已用 {} 秒）", elapsed),
-                        "progress": 40,
-                        "detailed": true,
-                        "elapsed_seconds": elapsed
-                    }),
-                );
+                    // Emit periodic progress updates during shutdown
+                    let elapsed = last_update.elapsed().as_secs();
+                    let _ = progress_app.emit(
+                        "recording-shutdown-progress",
+                        serde_json::json!({
+                            "stage": "processing_transcripts",
+                            "message": format!("正在处理转录…（已用 {} 秒）", elapsed),
+                            "progress": 40,
+                            "detailed": true,
+                            "elapsed_seconds": elapsed
+                        }),
+                    );
+                }
+            });
+
+            // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
+            match tokio::time::timeout(
+                tokio::time::Duration::from_secs(600), // 10 minutes max
+                task_handle
+            ).await {
+                Ok(Ok(())) => {
+                    info!("✅ ALL transcription chunks processed successfully - no data lost");
+                }
+                Ok(Err(e)) => {
+                    warn!("⚠️ Transcription task completed with error: {:?}", e);
+                    // Continue anyway - the worker may have processed most chunks
+                }
+                Err(_) => {
+                    warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
+                    // Continue shutdown even on timeout - better to lose some chunks than hang forever
+                }
             }
-        });
 
-        // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
-        match tokio::time::timeout(
-            tokio::time::Duration::from_secs(600), // 10 minutes max
-            task_handle
-        ).await {
-            Ok(Ok(())) => {
-                info!("✅ ALL transcription chunks processed successfully - no data lost");
-            }
-            Ok(Err(e)) => {
-                warn!("⚠️ Transcription task completed with error: {:?}", e);
-                // Continue anyway - the worker may have processed most chunks
-            }
-            Err(_) => {
-                warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
-                // Continue shutdown even on timeout - better to lose some chunks than hang forever
+            // Stop progress monitoring
+            progress_task.abort();
+        } else {
+            info!("⏳ Waiting for audio-only VAD drain task to finish");
+            match tokio::time::timeout(tokio::time::Duration::from_secs(10), task_handle).await {
+                Ok(Ok(())) => info!("✅ Audio-only VAD drain task finished cleanly"),
+                Ok(Err(e)) => warn!("⚠️ Audio-only VAD drain task ended with error: {:?}", e),
+                Err(_) => warn!("⏱️ Audio-only VAD drain task timed out during shutdown"),
             }
         }
-
-        // Stop progress monitoring
-        progress_task.abort();
     } else {
         info!("ℹ️ No transcription task found to wait for");
     }
 
-    // Step 3: Now safely unload Whisper model after ALL chunks are processed
-    let _ = app.emit(
-        "recording-shutdown-progress",
-        serde_json::json!({
-            "stage": "unloading_model",
-            "message": "正在卸载语音识别模型…",
-            "progress": 70
-        }),
-    );
+    // Step 3: Safely unload transcription model only when live transcription was active
+    if had_live_transcription {
+        let _ = app.emit(
+            "recording-shutdown-progress",
+            serde_json::json!({
+                "stage": "unloading_model",
+                "message": "正在卸载语音识别模型…",
+                "progress": 70
+            }),
+        );
 
-    info!("🧠 All transcript chunks processed. Now safely unloading transcription model...");
+        info!("🧠 All transcript chunks processed. Now safely unloading transcription model...");
 
-    // Determine which provider was used and unload the appropriate model (with timeout)
-    let config = match tokio::time::timeout(
-        tokio::time::Duration::from_secs(30), // 30 seconds max for DB operation
-        crate::api::api::api_get_transcript_config(
-            app.clone(),
-            app.clone().state(),
-            None,
+        // Determine which provider was used and unload the appropriate model (with timeout)
+        let config = match tokio::time::timeout(
+            tokio::time::Duration::from_secs(30), // 30 seconds max for DB operation
+            crate::api::api::api_get_transcript_config(
+                app.clone(),
+                app.clone().state(),
+                None,
+            )
         )
-    )
-    .await
-    {
-        Ok(Ok(Some(config))) => Some(config.provider),
-        Ok(Ok(None)) => None,
-        Ok(Err(e)) => {
-            warn!("⚠️ Failed to get transcript config: {:?}", e);
-            None
-        }
-        Err(_) => {
-            warn!("⏱️ Transcript config timeout (30s), continuing shutdown");
-            None
-        }
-    };
+        .await
+        {
+            Ok(Ok(Some(config))) => Some(config.provider),
+            Ok(Ok(None)) => None,
+            Ok(Err(e)) => {
+                warn!("⚠️ Failed to get transcript config: {:?}", e);
+                None
+            }
+            Err(_) => {
+                warn!("⏱️ Transcript config timeout (30s), continuing shutdown");
+                None
+            }
+        };
 
-    match config.as_deref() {
-        Some("parakeet") => {
-            info!("🦜 Unloading Parakeet model...");
-            let engine_clone = {
-                let engine_guard = crate::parakeet_engine::commands::PARAKEET_ENGINE
-                    .lock()
-                    .unwrap();
-                engine_guard.as_ref().cloned()
-            };
+        match config.as_deref() {
+            Some("parakeet") => {
+                info!("🦜 Unloading Parakeet model...");
+                let engine_clone = {
+                    let engine_guard = crate::parakeet_engine::commands::PARAKEET_ENGINE
+                        .lock()
+                        .unwrap();
+                    engine_guard.as_ref().cloned()
+                };
 
-            if let Some(engine) = engine_clone {
-                let current_model = engine
-                    .get_current_model()
-                    .await
-                    .unwrap_or_else(|| "unknown".to_string());
-                info!("Current Parakeet model before unload: '{}'", current_model);
+                if let Some(engine) = engine_clone {
+                    let current_model = engine
+                        .get_current_model()
+                        .await
+                        .unwrap_or_else(|| "unknown".to_string());
+                    info!("Current Parakeet model before unload: '{}'", current_model);
 
-                if engine.unload_model().await {
-                    info!("✅ Parakeet model '{}' unloaded successfully", current_model);
+                    if engine.unload_model().await {
+                        info!("✅ Parakeet model '{}' unloaded successfully", current_model);
+                    } else {
+                        warn!("⚠️ Failed to unload Parakeet model '{}'", current_model);
+                    }
                 } else {
-                    warn!("⚠️ Failed to unload Parakeet model '{}'", current_model);
+                    warn!("⚠️ No Parakeet engine found to unload model");
                 }
-            } else {
-                warn!("⚠️ No Parakeet engine found to unload model");
+            }
+            _ => {
+                // Default to Whisper
+                info!("🎤 Unloading Whisper model...");
+                let engine_clone = {
+                    let engine_guard = crate::whisper_engine::commands::WHISPER_ENGINE
+                        .lock()
+                        .unwrap();
+                    engine_guard.as_ref().cloned()
+                };
+
+                if let Some(engine) = engine_clone {
+                    let current_model = engine
+                        .get_current_model()
+                        .await
+                        .unwrap_or_else(|| "unknown".to_string());
+                    info!("Current Whisper model before unload: '{}'", current_model);
+
+                    if engine.unload_model().await {
+                        info!("✅ Whisper model '{}' unloaded successfully", current_model);
+                    } else {
+                        warn!("⚠️ Failed to unload Whisper model '{}'", current_model);
+                    }
+                } else {
+                    warn!("⚠️ No Whisper engine found to unload model");
+                }
             }
         }
-        _ => {
-            // Default to Whisper
-            info!("🎤 Unloading Whisper model...");
-            let engine_clone = {
-                let engine_guard = crate::whisper_engine::commands::WHISPER_ENGINE
-                    .lock()
-                    .unwrap();
-                engine_guard.as_ref().cloned()
-            };
-
-            if let Some(engine) = engine_clone {
-                let current_model = engine
-                    .get_current_model()
-                    .await
-                    .unwrap_or_else(|| "unknown".to_string());
-                info!("Current Whisper model before unload: '{}'", current_model);
-
-                if engine.unload_model().await {
-                    info!("✅ Whisper model '{}' unloaded successfully", current_model);
-                } else {
-                    warn!("⚠️ Failed to unload Whisper model '{}'", current_model);
-                }
-            } else {
-                warn!("⚠️ No Whisper engine found to unload model");
-            }
-        }
+    } else {
+        info!("ℹ️ Skipping transcription model unload (audio-only recording session)");
     }
 
     // Step 4: Finalize recording state and cleanup resources safely
@@ -1183,9 +1222,14 @@ async fn stop_recording_for_session<R: Runtime>(
     app.emit(
         "recording-stopped",
         serde_json::json!({
-            "message": "录音已停止，待全部转录接收后由前端保存",
+            "message": if had_live_transcription {
+                "录音已停止，待全部转录接收后由前端保存"
+            } else {
+                "录音已停止，音频文件已保存"
+            },
             "folder_path": folder_path_str,
-            "meeting_name": meeting_name_str
+            "meeting_name": meeting_name_str,
+            "live_transcription": had_live_transcription
         }),
     )
     .map_err(|e| e.to_string())?;
@@ -1294,6 +1338,7 @@ pub async fn is_recording_paused() -> bool {
 #[tauri::command]
 pub async fn get_recording_state() -> serde_json::Value {
     let is_recording = IS_RECORDING.load(Ordering::SeqCst);
+    let live_transcription = LIVE_TRANSCRIPTION_ACTIVE.load(Ordering::SeqCst);
     let manager_guard = RECORDING_MANAGER.lock().unwrap();
 
     if let Some(manager) = manager_guard.as_ref() {
@@ -1301,6 +1346,7 @@ pub async fn get_recording_state() -> serde_json::Value {
             "is_recording": is_recording,
             "is_paused": manager.is_paused(),
             "is_active": manager.is_active(),
+            "live_transcription": live_transcription,
             "recording_duration": manager.get_recording_duration(),
             "active_duration": manager.get_active_recording_duration(),
             "total_pause_duration": manager.get_total_pause_duration(),
@@ -1311,6 +1357,7 @@ pub async fn get_recording_state() -> serde_json::Value {
             "is_recording": is_recording,
             "is_paused": false,
             "is_active": false,
+            "live_transcription": false,
             "recording_duration": null,
             "active_duration": null,
             "total_pause_duration": 0.0,

@@ -177,6 +177,25 @@ pub struct TranscriptUpdate {
 // NOTE: get_transcript_history and get_recording_meeting_name functions
 // have been moved to recording_commands.rs where they have access to RECORDING_MANAGER
 
+/// Drain the transcription channel when recording without a loaded transcription model.
+/// Keeps the VAD/audio pipeline healthy so mixed audio recording and graceful shutdown
+/// continue working identically while skipping live inference.
+pub fn start_audio_only_drain_task(
+    mut transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        info!("Starting audio-only VAD drain task (no live transcription model loaded)");
+        let mut drained_chunks: u64 = 0;
+        while transcription_receiver.recv().await.is_some() {
+            drained_chunks += 1;
+        }
+        info!(
+            "Audio-only VAD drain task completed (drained {} speech chunks)",
+            drained_chunks
+        );
+    })
+}
+
 /// Optimized parallel transcription task ensuring ZERO chunk loss
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
@@ -559,5 +578,27 @@ fn format_recording_time(seconds: f64) -> String {
             assert_eq!(stats.unsupported_language_failures, 0);
             assert_eq!(stats.speech_detected_emit_failures, 0);
             assert_eq!(stats.transcript_update_emit_failures, 0);
+        }
+
+        #[tokio::test]
+        async fn audio_only_drain_task_consumes_chunks_and_exits_on_channel_close() {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let handle = start_audio_only_drain_task(rx);
+
+            tx.send(AudioChunk {
+                data: vec![0.1, -0.1, 0.2],
+                sample_rate: 16000,
+                timestamp: 0.0,
+                chunk_id: 1,
+                device_type: crate::audio::recording_state::DeviceType::Microphone,
+            })
+            .expect("channel should remain open while drain task runs");
+
+            drop(tx);
+
+            tokio::time::timeout(Duration::from_secs(1), handle)
+                .await
+                .expect("drain task should finish promptly after sender drops")
+                .expect("drain task should not panic");
         }
     }
