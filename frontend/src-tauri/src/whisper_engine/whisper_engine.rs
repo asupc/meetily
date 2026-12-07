@@ -1,6 +1,6 @@
 // Commit name to recover the serial whisper engine processing for smaller meetings [Slower processing but dooes not fail] - "before parallel processing implementation"
 
-use std::path::{PathBuf};
+use std::path::{Path, PathBuf};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +11,7 @@ use serde::{Serialize, Deserialize};
 use anyhow::{Result, anyhow};
 use reqwest::Client;
 use tokio::fs;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWriteExt, BufWriter};
 use crate::config::WHISPER_MODEL_CATALOG;
 use super::acceleration::{whisper_context_acceleration_for, WhisperCompiledBackend};
 
@@ -64,6 +64,122 @@ pub enum CancelDownloadOutcome {
 }
 
 const CANCEL_DOWNLOAD_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(not(test))]
+const DOWNLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg(not(test))]
+const DOWNLOAD_CHUNK_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+const DOWNLOAD_BUFFER_SIZE: usize = 2 * 1024 * 1024;
+const DOWNLOAD_PROGRESS_RESET_THRESHOLD_BYTES: u64 = 64 * 1024;
+#[cfg(not(test))]
+const DOWNLOAD_MAX_CONSECUTIVE_FAILURES: usize = 6;
+#[cfg(not(test))]
+const DOWNLOAD_MAX_TOTAL_ATTEMPTS: usize = 50;
+
+#[derive(Debug, Clone, Copy)]
+struct DownloadRetryPolicy {
+    max_consecutive_failures: usize,
+    max_total_attempts: usize,
+    base_retry_delay: Duration,
+    max_retry_delay: Duration,
+    request_timeout: Duration,
+    chunk_timeout: Duration,
+}
+
+impl DownloadRetryPolicy {
+    #[cfg(not(test))]
+    fn default_policy() -> Self {
+        Self {
+            max_consecutive_failures: DOWNLOAD_MAX_CONSECUTIVE_FAILURES,
+            max_total_attempts: DOWNLOAD_MAX_TOTAL_ATTEMPTS,
+            base_retry_delay: Duration::from_secs(2),
+            max_retry_delay: Duration::from_secs(15),
+            request_timeout: DOWNLOAD_REQUEST_TIMEOUT,
+            chunk_timeout: DOWNLOAD_CHUNK_TIMEOUT,
+        }
+    }
+
+    #[cfg(test)]
+    fn default_policy() -> Self {
+        Self {
+            max_consecutive_failures: 3,
+            max_total_attempts: 10,
+            base_retry_delay: Duration::from_millis(10),
+            max_retry_delay: Duration::from_millis(50),
+            request_timeout: Duration::from_secs(5),
+            chunk_timeout: Duration::from_secs(5),
+        }
+    }
+
+    fn delay_for_failure(&self, consecutive_failures: usize) -> Duration {
+        let shift = consecutive_failures.saturating_sub(1).min(4) as u32;
+        let multiplier = 1u32 << shift;
+        self.base_retry_delay
+            .saturating_mul(multiplier)
+            .min(self.max_retry_delay)
+    }
+}
+
+fn partial_download_path(file_path: &Path) -> PathBuf {
+    let mut os = file_path.as_os_str().to_os_string();
+    os.push(".part");
+    PathBuf::from(os)
+}
+
+fn huggingface_endpoint() -> String {
+    std::env::var("HF_ENDPOINT")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "https://huggingface.co".to_string())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ParsedContentRange {
+    Range {
+        start: u64,
+        end: u64,
+        total: Option<u64>,
+    },
+    Unsatisfied {
+        total: u64,
+    },
+}
+
+fn parse_content_range(header: &reqwest::header::HeaderValue) -> Option<ParsedContentRange> {
+    let raw = header.to_str().ok()?.trim();
+    let rest = raw.strip_prefix("bytes ")?.trim();
+    let (range_part, total_part) = rest.split_once('/')?;
+    let range_part = range_part.trim();
+    let total_part = total_part.trim();
+
+    if range_part == "*" {
+        let total = total_part.parse::<u64>().ok()?;
+        return Some(ParsedContentRange::Unsatisfied { total });
+    }
+
+    let (start_str, end_str) = range_part.split_once('-')?;
+    let start = start_str.trim().parse::<u64>().ok()?;
+    let end = end_str.trim().parse::<u64>().ok()?;
+    if end < start {
+        return None;
+    }
+
+    let total = if total_part == "*" {
+        None
+    } else {
+        Some(total_part.parse::<u64>().ok()?)
+    };
+
+    Some(ParsedContentRange::Range { start, end, total })
+}
+
+fn is_retryable_http_status(status: reqwest::StatusCode) -> bool {
+    status.is_server_error()
+        || status == reqwest::StatusCode::REQUEST_TIMEOUT
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+}
 
 
 /// 中文转写的引导提示：中文为主，专有名词/专业术语保留英文。
@@ -783,13 +899,17 @@ impl WhisperEngine {
                 log::info!("Deleting corrupted model '{}' (file size: {} bytes, expected min: {} bytes)",
                           model_name, file_size, expected_min_size);
 
-                // Delete the file
+                // Delete the file (and any leftover partial file)
                 if model_info.path.exists() {
                     fs::remove_file(&model_info.path).await
                         .map_err(|e| anyhow!("Failed to delete file '{}': {}", model_info.path.display(), e))?;
                     log::info!("Successfully deleted corrupted file: {}", model_info.path.display());
                 } else {
                     log::warn!("File '{}' does not exist, nothing to delete", model_info.path.display());
+                }
+                let part_path = partial_download_path(&model_info.path);
+                if part_path.exists() {
+                    let _ = fs::remove_file(&part_path).await;
                 }
 
                 // Update model status to Missing
@@ -812,6 +932,10 @@ impl WhisperEngine {
                     log::info!("Successfully deleted available model file: {}", model_info.path.display());
                 } else {
                     log::warn!("File '{}' does not exist, nothing to delete", model_info.path.display());
+                }
+                let part_path = partial_download_path(&model_info.path);
+                if part_path.exists() {
+                    let _ = fs::remove_file(&part_path).await;
                 }
 
                 // Update model status to Missing
@@ -896,11 +1020,29 @@ impl WhisperEngine {
             }
         }
 
-        if result.is_err() && !active_download.cancellation.is_cancelled() && file_path.exists() {
-            if let Err(e) = fs::remove_file(file_path).await {
-                log::warn!("Failed to clean up failed download file: {}", e);
-            } else {
-                log::info!("Cleaned up failed download file: {}", file_path.display());
+        let part_path = partial_download_path(file_path);
+
+        if result.is_err() && !active_download.cancellation.is_cancelled() {
+            if file_path.exists() {
+                if let Err(e) = fs::remove_file(file_path).await {
+                    log::warn!("Failed to clean up failed download file: {}", e);
+                } else {
+                    log::info!("Cleaned up failed download file: {}", file_path.display());
+                }
+            }
+            if part_path.exists() {
+                match fs::metadata(&part_path).await {
+                    Ok(metadata) if metadata.len() > 0 => {
+                        log::info!(
+                            "Preserving partial download ({} bytes) for resume: {}",
+                            metadata.len(),
+                            part_path.display()
+                        );
+                    }
+                    _ => {
+                        let _ = fs::remove_file(&part_path).await;
+                    }
+                }
             }
         }
 
@@ -924,11 +1066,13 @@ impl WhisperEngine {
 
         if cancellation_won {
             result = Err(DownloadCancelled.into());
-            if file_path.exists() {
-                if let Err(e) = fs::remove_file(file_path).await {
-                    log::warn!("Failed to clean up cancelled download file: {}", e);
-                } else {
-                    log::info!("Cleaned up cancelled download file: {}", file_path.display());
+            for path in [&part_path, file_path] {
+                if path.exists() {
+                    if let Err(e) = fs::remove_file(path).await {
+                        log::warn!("Failed to clean up cancelled download file {}: {}", path.display(), e);
+                    } else {
+                        log::info!("Cleaned up cancelled download file: {}", path.display());
+                    }
                 }
             }
 
@@ -974,23 +1118,24 @@ impl WhisperEngine {
     pub async fn download_model(&self, model_name: &str, progress_callback: Option<Box<dyn Fn(u8) + Send>>) -> Result<()> {
         log::info!("Starting download for model: {}", model_name);
 
-        let model_url = match model_name {
-            "tiny" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
-            "base" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
-            "small" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
-            "medium" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
-            "large-v3-turbo" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
-            "large-v3" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
-            "tiny-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
-            "base-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
-            "small-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
-            "medium-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin",
-            "large-v3-turbo-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-            "large-v3-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin",
+        let filename = match model_name {
+            "tiny" => "ggml-tiny.bin",
+            "base" => "ggml-base.bin",
+            "small" => "ggml-small.bin",
+            "medium" => "ggml-medium.bin",
+            "large-v3-turbo" => "ggml-large-v3-turbo.bin",
+            "large-v3" => "ggml-large-v3.bin",
+            "tiny-q5_1" => "ggml-tiny-q5_1.bin",
+            "base-q5_1" => "ggml-base-q5_1.bin",
+            "small-q5_1" => "ggml-small-q5_1.bin",
+            "medium-q5_0" => "ggml-medium-q5_0.bin",
+            "large-v3-turbo-q5_0" => "ggml-large-v3-turbo-q5_0.bin",
+            "large-v3-q5_0" => "ggml-large-v3-q5_0.bin",
             _ => return Err(anyhow!("不支持的模型：{}", model_name)),
         };
 
-        self.download_model_from_url(model_name, model_url, progress_callback).await
+        let model_url = format!("{}/ggerganov/whisper.cpp/resolve/main/{}", huggingface_endpoint(), filename);
+        self.download_model_from_url(model_name, &model_url, progress_callback).await
     }
 
     async fn download_model_from_url(
@@ -998,6 +1143,22 @@ impl WhisperEngine {
         model_name: &str,
         model_url: &str,
         progress_callback: Option<Box<dyn Fn(u8) + Send>>,
+    ) -> Result<()> {
+        self.download_model_from_url_with_policy(
+            model_name,
+            model_url,
+            progress_callback,
+            DownloadRetryPolicy::default_policy(),
+        )
+        .await
+    }
+
+    async fn download_model_from_url_with_policy(
+        &self,
+        model_name: &str,
+        model_url: &str,
+        progress_callback: Option<Box<dyn Fn(u8) + Send>>,
+        policy: DownloadRetryPolicy,
     ) -> Result<()> {
         let active_download = self.reserve_active_download(model_name).await?;
         let file_path = self.models_dir.join(format!("ggml-{}.bin", model_name));
@@ -1009,11 +1170,19 @@ impl WhisperEngine {
                 &file_path,
                 &active_download,
                 progress_callback,
+                policy,
             )
             .await;
 
         self.finish_download(model_name, &active_download, &file_path, result)
             .await
+    }
+
+    async fn set_downloading_progress(&self, model_name: &str, progress: u8) {
+        let mut models = self.available_models.write().await;
+        if let Some(model_info) = models.get_mut(model_name) {
+            model_info.status = ModelStatus::Downloading { progress };
+        }
     }
 
     async fn download_model_with_owner(
@@ -1023,6 +1192,7 @@ impl WhisperEngine {
         file_path: &PathBuf,
         active_download: &ActiveDownload,
         progress_callback: Option<Box<dyn Fn(u8) + Send>>,
+        policy: DownloadRetryPolicy,
     ) -> Result<()> {
         if active_download.cancellation.is_cancelled() {
             return Err(DownloadCancelled.into());
@@ -1034,105 +1204,397 @@ impl WhisperEngine {
                 .map_err(|e| anyhow!("创建模型目录失败：{}", e))?;
         }
 
-        {
-            let mut models = self.available_models.write().await;
-            if let Some(model_info) = models.get_mut(model_name) {
-                model_info.status = ModelStatus::Downloading { progress: 0 };
-            }
-        }
+        let part_path = partial_download_path(file_path);
 
         let client = Client::builder()
             .user_agent(concat!("Meetily/", env!("CARGO_PKG_VERSION")))
+            .tcp_nodelay(true)
+            .tcp_keepalive(Some(DOWNLOAD_TCP_KEEPALIVE))
+            .pool_max_idle_per_host(1)
+            .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
             .build()
             .map_err(|e| anyhow!("创建下载客户端失败：{}", e))?;
-        let response = tokio::select! {
-            biased;
-            _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
-            response = client.get(model_url).send() => response
-                .map_err(|e| anyhow!("启动下载失败：{}", e))?,
-        };
 
-        if !response.status().is_success() {
-            return Err(anyhow!("下载失败，HTTP 状态：{}", response.status()));
-        }
-
-        let total_size = response.content_length().unwrap_or(0);
-        let mut file = fs::File::create(file_path)
-            .await
-            .map_err(|e| anyhow!("创建文件失败：{}", e))?;
-
-        use futures_util::StreamExt;
-        let mut stream = response.bytes_stream();
-        let mut downloaded = 0u64;
-        let mut last_progress_report = 0u8;
-        let mut last_report_time = std::time::Instant::now();
-
+        self.set_downloading_progress(model_name, 0).await;
         if let Some(ref callback) = progress_callback {
             callback(0);
         }
 
+        use futures_util::StreamExt;
+
+        let mut known_total_size: Option<u64> = None;
+        let mut last_progress_report = 0u8;
+        let mut last_report_time = std::time::Instant::now();
+        let mut total_attempts = 0usize;
+        let mut consecutive_failures = 0usize;
+        let mut saw_stream_error = false;
+        let mut last_error: Option<anyhow::Error> = None;
+
         loop {
-            let chunk_result = tokio::select! {
-                biased;
-                _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
-                chunk_result = stream.next() => chunk_result,
+            if active_download.cancellation.is_cancelled() {
+                return Err(DownloadCancelled.into());
+            }
+
+            if total_attempts >= policy.max_total_attempts
+                || consecutive_failures >= policy.max_consecutive_failures
+            {
+                let base_error = last_error.unwrap_or_else(|| anyhow!("网络中断"));
+                if saw_stream_error && !base_error.to_string().contains("读取下载数据失败") {
+                    return Err(anyhow!(
+                        "读取下载数据失败（已自动重试 {} 次仍未恢复）：{}",
+                        total_attempts,
+                        base_error
+                    ));
+                }
+                return Err(base_error);
+            }
+
+            if total_attempts > 0 {
+                let delay = policy.delay_for_failure(consecutive_failures.max(1));
+                log::warn!(
+                    "Retrying download for {} (attempt {}/{}, consecutive failures: {}) in {:?}...",
+                    model_name,
+                    total_attempts + 1,
+                    policy.max_total_attempts,
+                    consecutive_failures,
+                    delay
+                );
+                tokio::select! {
+                    biased;
+                    _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
+                    _ = tokio::time::sleep(delay) => {}
+                }
+            }
+
+            total_attempts += 1;
+
+            let existing_size = match fs::metadata(&part_path).await {
+                Ok(metadata) => metadata.len(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(e) => return Err(anyhow!("读取临时下载文件失败：{}", e)),
             };
 
-            let Some(chunk_result) = chunk_result else {
-                break;
+            let mut request = client.get(model_url);
+            if existing_size > 0 {
+                log::info!(
+                    "Resuming Whisper model '{}' from byte {} ({:.1} MB)",
+                    model_name,
+                    existing_size,
+                    existing_size as f64 / (1024.0 * 1024.0)
+                );
+                request = request.header(reqwest::header::RANGE, format!("bytes={}-", existing_size));
+            }
+
+            let response = tokio::select! {
+                biased;
+                _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
+                response = tokio::time::timeout(policy.request_timeout, request.send()) => {
+                    match response {
+                        Ok(Ok(resp)) => resp,
+                        Ok(Err(e)) => {
+                            consecutive_failures += 1;
+                            log::warn!("Download request failed for {} (attempt {}): {}", model_name, total_attempts, e);
+                            last_error = Some(anyhow!("启动下载失败：{}", e));
+                            continue;
+                        }
+                        Err(_) => {
+                            consecutive_failures += 1;
+                            log::warn!("Download request timed out for {} (attempt {})", model_name, total_attempts);
+                            last_error = Some(anyhow!("连接模型服务器超时"));
+                            continue;
+                        }
+                    }
+                }
             };
+
+            let status = response.status();
+            let (mut downloaded, total_size, append_mode) = if existing_size > 0
+                && status == reqwest::StatusCode::PARTIAL_CONTENT
+            {
+                let parsed = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(parse_content_range);
+
+                match parsed {
+                    Some(ParsedContentRange::Range { start, end, total }) if start == existing_size => {
+                        let range_len = end.saturating_sub(start).saturating_add(1);
+                        let resolved_total = total
+                            .or_else(|| {
+                                response
+                                    .content_length()
+                                    .and_then(|cl| existing_size.checked_add(cl))
+                            })
+                            .or_else(|| existing_size.checked_add(range_len))
+                            .unwrap_or(0);
+
+                        if let Some(expected_total) = known_total_size {
+                            if resolved_total > 0 && resolved_total != expected_total {
+                                log::warn!(
+                                    "Remote file size changed for {} ({} -> {}), restarting download",
+                                    model_name,
+                                    expected_total,
+                                    resolved_total
+                                );
+                                let _ = fs::remove_file(&part_path).await;
+                                known_total_size = None;
+                                consecutive_failures += 1;
+                                last_error = Some(anyhow!("远程模型文件大小发生变化，正在重新下载"));
+                                continue;
+                            }
+                        }
+
+                        if resolved_total > 0 {
+                            known_total_size = Some(resolved_total);
+                        }
+                        (existing_size, resolved_total, true)
+                    }
+                    _ => {
+                        log::warn!(
+                            "Invalid or mismatched Content-Range while resuming {}, restarting from byte 0",
+                            model_name
+                        );
+                        let _ = fs::remove_file(&part_path).await;
+                        known_total_size = None;
+                        consecutive_failures += 1;
+                        last_error = Some(anyhow!("服务器断点续传响应异常，正在重新下载"));
+                        continue;
+                    }
+                }
+            } else if existing_size > 0 && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                let satisfied_locally = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(parse_content_range)
+                    .map(|range| matches!(range, ParsedContentRange::Unsatisfied { total } if total == existing_size))
+                    .unwrap_or(false);
+
+                if satisfied_locally {
+                    log::info!(
+                        "Partial file for {} already matches full remote length ({} bytes)",
+                        model_name,
+                        existing_size
+                    );
+                    break;
+                }
+
+                log::warn!(
+                    "416 Range Not Satisfiable for {} at offset {}, restarting from byte 0",
+                    model_name,
+                    existing_size
+                );
+                let _ = fs::remove_file(&part_path).await;
+                known_total_size = None;
+                consecutive_failures += 1;
+                last_error = Some(anyhow!("断点续传偏移无效，正在重新下载"));
+                continue;
+            } else if status == reqwest::StatusCode::OK {
+                if existing_size > 0 {
+                    log::warn!(
+                        "Server returned 200 OK instead of 206 Partial Content for {}, starting fresh",
+                        model_name
+                    );
+                }
+                let content_len = response.content_length().unwrap_or(0);
+                if content_len > 0 {
+                    known_total_size = Some(content_len);
+                }
+                (0u64, content_len, false)
+            } else if is_retryable_http_status(status) {
+                consecutive_failures += 1;
+                log::warn!(
+                    "Retryable HTTP status {} while downloading {} (attempt {})",
+                    status,
+                    model_name,
+                    total_attempts
+                );
+                last_error = Some(anyhow!("下载失败，HTTP 状态：{}", status));
+                continue;
+            } else {
+                let _ = fs::remove_file(&part_path).await;
+                return Err(anyhow!("下载失败，HTTP 状态：{}", status));
+            };
+
+            let file = if append_mode {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .append(true)
+                    .open(&part_path)
+                    .await
+                    .map_err(|e| anyhow!("打开续传文件失败：{}", e))?
+            } else {
+                fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part_path)
+                    .await
+                    .map_err(|e| anyhow!("创建文件失败：{}", e))?
+            };
+            let mut writer = BufWriter::with_capacity(DOWNLOAD_BUFFER_SIZE, file);
+
+            if total_size > 0 && downloaded > 0 {
+                let resumed_progress = ((downloaded as f64 / total_size as f64) * 100.0).min(99.0) as u8;
+                if resumed_progress > last_progress_report {
+                    self.set_downloading_progress(model_name, resumed_progress).await;
+                    if let Some(ref callback) = progress_callback {
+                        callback(resumed_progress);
+                    }
+                    last_progress_report = resumed_progress;
+                    last_report_time = std::time::Instant::now();
+                }
+            }
+
+            let mut stream = response.bytes_stream();
+            let mut bytes_this_attempt = 0u64;
+            let mut attempt_error: Option<anyhow::Error> = None;
+
+            loop {
+                let next_chunk = tokio::select! {
+                    biased;
+                    _ = active_download.cancellation.cancelled() => {
+                        let _ = writer.flush().await;
+                        drop(writer);
+                        return Err(DownloadCancelled.into());
+                    }
+                    chunk_result = tokio::time::timeout(policy.chunk_timeout, stream.next()) => chunk_result,
+                };
+
+                let chunk_result = match next_chunk {
+                    Ok(Some(res)) => res,
+                    Ok(None) => break,
+                    Err(_) => {
+                        saw_stream_error = true;
+                        attempt_error = Some(anyhow!(
+                            "读取下载数据失败：{} 秒内未收到数据（连接卡顿）",
+                            policy.chunk_timeout.as_secs()
+                        ));
+                        break;
+                    }
+                };
+
+                if active_download.cancellation.is_cancelled() {
+                    let _ = writer.flush().await;
+                    drop(writer);
+                    return Err(DownloadCancelled.into());
+                }
+
+                let chunk = match chunk_result {
+                    Ok(chunk) => chunk,
+                    Err(e) => {
+                        saw_stream_error = true;
+                        attempt_error = Some(anyhow!("读取下载数据失败：{}", e));
+                        break;
+                    }
+                };
+
+                writer
+                    .write_all(&chunk)
+                    .await
+                    .map_err(|e| anyhow!("写入文件失败：{}", e))?;
+
+                let chunk_len = chunk.len() as u64;
+                downloaded += chunk_len;
+                bytes_this_attempt += chunk_len;
+
+                let progress = if total_size > 0 {
+                    ((downloaded as f64 / total_size as f64) * 100.0).min(100.0) as u8
+                } else {
+                    0
+                };
+
+                let time_since_last_report = last_report_time.elapsed().as_secs();
+                if progress >= last_progress_report + 1 || progress == 100 || time_since_last_report >= 2 {
+                    self.set_downloading_progress(model_name, progress).await;
+                    if let Some(ref callback) = progress_callback {
+                        callback(progress);
+                    }
+                    last_progress_report = progress;
+                    last_report_time = std::time::Instant::now();
+                }
+            }
+
+            writer
+                .flush()
+                .await
+                .map_err(|e| anyhow!("刷新下载文件失败：{}", e))?;
+            drop(writer);
 
             if active_download.cancellation.is_cancelled() {
                 return Err(DownloadCancelled.into());
             }
 
-            let chunk = chunk_result.map_err(|e| anyhow!("读取下载数据失败：{}", e))?;
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| anyhow!("写入文件失败：{}", e))?;
-
-            downloaded += chunk.len() as u64;
-            let progress = if total_size > 0 {
-                ((downloaded as f64 / total_size as f64) * 100.0) as u8
-            } else {
-                0
-            };
-
-            let time_since_last_report = last_report_time.elapsed().as_secs();
-            if progress >= last_progress_report + 1 || progress == 100 || time_since_last_report >= 2 {
-                let mut models = self.available_models.write().await;
-                if let Some(model_info) = models.get_mut(model_name) {
-                    model_info.status = ModelStatus::Downloading { progress };
+            if let Some(err) = attempt_error {
+                log::warn!(
+                    "Whisper download interrupted for {} at {} / {} bytes (+{} bytes this attempt): {}",
+                    model_name,
+                    downloaded,
+                    total_size,
+                    bytes_this_attempt,
+                    err
+                );
+                if bytes_this_attempt >= DOWNLOAD_PROGRESS_RESET_THRESHOLD_BYTES {
+                    consecutive_failures = 0;
+                } else {
+                    consecutive_failures += 1;
                 }
+                last_error = Some(err);
+                continue;
+            }
 
-                if let Some(ref callback) = progress_callback {
-                    callback(progress);
+            if total_size > 0 && downloaded < total_size {
+                saw_stream_error = true;
+                let err = anyhow!(
+                    "读取下载数据失败：连接提前断开（已下载 {} / {} 字节）",
+                    downloaded,
+                    total_size
+                );
+                log::warn!(
+                    "Premature EOF for {} (+{} bytes this attempt): {}",
+                    model_name,
+                    bytes_this_attempt,
+                    err
+                );
+                if bytes_this_attempt >= DOWNLOAD_PROGRESS_RESET_THRESHOLD_BYTES {
+                    consecutive_failures = 0;
+                } else {
+                    consecutive_failures += 1;
                 }
-
-                last_progress_report = progress;
-                last_report_time = std::time::Instant::now();
+                last_error = Some(err);
+                continue;
             }
-        }
 
-        {
-            let mut models = self.available_models.write().await;
-            if let Some(model_info) = models.get_mut(model_name) {
-                model_info.status = ModelStatus::Downloading { progress: 100 };
+            if total_size > 0 && downloaded > total_size {
+                let _ = fs::remove_file(&part_path).await;
+                return Err(anyhow!(
+                    "下载数据大小异常：收到 {} 字节，预期 {} 字节",
+                    downloaded,
+                    total_size
+                ));
             }
-        }
 
-        if let Some(ref callback) = progress_callback {
-            callback(100);
+            break;
         }
-
-        file.flush()
-            .await
-            .map_err(|e| anyhow!("Failed to flush file: {}", e))?;
 
         if active_download.cancellation.is_cancelled() {
             return Err(DownloadCancelled.into());
         }
 
+        if file_path.exists() {
+            let _ = fs::remove_file(file_path).await;
+        }
+        fs::rename(&part_path, file_path)
+            .await
+            .map_err(|e| anyhow!("保存模型文件失败：{}", e))?;
+
+        self.set_downloading_progress(model_name, 100).await;
+        if let Some(ref callback) = progress_callback {
+            callback(100);
+        }
+
+        if active_download.cancellation.is_cancelled() {
+            return Err(DownloadCancelled.into());
+        }
 
         Ok(())
     }
@@ -1703,5 +2165,271 @@ mod tests {
         assert!(!model_path.exists());
         let models = engine.discover_models().await.unwrap();
         assert!(matches!(tiny_model(&models).status, ModelStatus::Missing));
+    }
+
+    #[test]
+    fn parse_content_range_handles_valid_and_invalid_headers() {
+        use reqwest::header::HeaderValue;
+
+        assert_eq!(
+            parse_content_range(&HeaderValue::from_static("bytes 100-199/500")),
+            Some(ParsedContentRange::Range {
+                start: 100,
+                end: 199,
+                total: Some(500),
+            })
+        );
+        assert_eq!(
+            parse_content_range(&HeaderValue::from_static("bytes 0-9/*")),
+            Some(ParsedContentRange::Range {
+                start: 0,
+                end: 9,
+                total: None,
+            })
+        );
+        assert_eq!(
+            parse_content_range(&HeaderValue::from_static("bytes */512")),
+            Some(ParsedContentRange::Unsatisfied { total: 512 })
+        );
+        assert_eq!(
+            parse_content_range(&HeaderValue::from_static("bytes 20-10/100")),
+            None
+        );
+        assert_eq!(
+            parse_content_range(&HeaderValue::from_static("invalid")),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn download_automatically_resumes_after_mid_stream_disconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = WhisperEngine::new_with_models_dir(Some(dir.path().to_path_buf())).unwrap();
+        engine.discover_models().await.unwrap();
+
+        let total_size = 68 * 1024 * 1024_usize;
+        let first_chunk_len = 128 * 1024_usize;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // Attempt 1: send valid GGML header + partial body, then drop connection
+            {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut req = [0_u8; 2048];
+                let n = socket.read(&mut req).await.unwrap();
+                let req_str = String::from_utf8_lossy(&req[..n]).to_ascii_lowercase();
+                assert!(!req_str.contains("range:"));
+
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {total_size}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                let mut first_part = vec![0_u8; first_chunk_len];
+                first_part[..4].copy_from_slice(b"ggml");
+                socket.write_all(&first_part).await.unwrap();
+                socket.flush().await.unwrap();
+            }
+
+            // Attempt 2: verify Range header and send remaining bytes via 206 Partial Content
+            {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut req = [0_u8; 2048];
+                let n = socket.read(&mut req).await.unwrap();
+                let req_str = String::from_utf8_lossy(&req[..n]).to_ascii_lowercase();
+                assert!(
+                    req_str.contains(&format!("range: bytes={first_chunk_len}-")),
+                    "expected Range resume header, got: {req_str}"
+                );
+
+                let remaining = total_size - first_chunk_len;
+                let end_byte = total_size - 1;
+                let headers = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {first_chunk_len}-{end_byte}/{total_size}\r\nContent-Length: {remaining}\r\nConnection: close\r\n\r\n"
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                let zero_buf = vec![0_u8; 256 * 1024];
+                let mut left = remaining;
+                while left > 0 {
+                    let to_write = left.min(zero_buf.len());
+                    socket.write_all(&zero_buf[..to_write]).await.unwrap();
+                    left -= to_write;
+                }
+                socket.flush().await.unwrap();
+            }
+        });
+
+        engine
+            .download_model_from_url("tiny", &format!("http://{address}/ggml-tiny.bin"), None)
+            .await
+            .expect("download should automatically resume and succeed");
+        server.await.unwrap();
+
+        let model_path = dir.path().join("ggml-tiny.bin");
+        let part_path = partial_download_path(&model_path);
+        assert!(model_path.exists());
+        assert!(!part_path.exists());
+        assert_eq!(std::fs::metadata(&model_path).unwrap().len(), total_size as u64);
+        assert!(matches!(
+            tiny_model(&engine.discover_models().await.unwrap()).status,
+            ModelStatus::Available
+        ));
+    }
+
+    #[tokio::test]
+    async fn download_preserves_partial_file_for_manual_retry_and_resumes_from_offset() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = WhisperEngine::new_with_models_dir(Some(dir.path().to_path_buf())).unwrap();
+        engine.discover_models().await.unwrap();
+
+        let total_size = 68 * 1024 * 1024_usize;
+        let first_chunk_len = 16 * 1024_usize;
+
+        // First server drops after sending partial payload and closes listener so auto-retries exhaust
+        let (url_1, server_1) = {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut req = [0_u8; 2048];
+                let _ = socket.read(&mut req).await.unwrap();
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {total_size}\r\nConnection: close\r\n\r\n"
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                let mut first_part = vec![0_u8; first_chunk_len];
+                first_part[..4].copy_from_slice(b"ggml");
+                socket.write_all(&first_part).await.unwrap();
+                socket.flush().await.unwrap();
+            });
+            (format!("http://{address}/ggml-tiny.bin"), server)
+        };
+
+        let first_err = engine
+            .download_model_from_url("tiny", &url_1, None)
+            .await
+            .unwrap_err();
+        server_1.await.unwrap();
+        assert!(first_err.to_string().contains("读取下载数据失败"));
+
+        let model_path = dir.path().join("ggml-tiny.bin");
+        let part_path = partial_download_path(&model_path);
+        assert!(!model_path.exists());
+        assert!(part_path.exists());
+        assert_eq!(std::fs::metadata(&part_path).unwrap().len(), first_chunk_len as u64);
+
+        // Second manual retry should resume from the preserved .part offset
+        let listener_2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address_2 = listener_2.local_addr().unwrap();
+        let server_2 = tokio::spawn(async move {
+            let (mut socket, _) = listener_2.accept().await.unwrap();
+            let mut req = [0_u8; 2048];
+            let n = socket.read(&mut req).await.unwrap();
+            let req_str = String::from_utf8_lossy(&req[..n]).to_ascii_lowercase();
+            assert!(
+                req_str.contains(&format!("range: bytes={first_chunk_len}-")),
+                "manual retry should resume from existing .part file, got: {req_str}"
+            );
+
+            let remaining = total_size - first_chunk_len;
+            let end_byte = total_size - 1;
+            let headers = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {first_chunk_len}-{end_byte}/{total_size}\r\nContent-Length: {remaining}\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            let zero_buf = vec![0_u8; 256 * 1024];
+            let mut left = remaining;
+            while left > 0 {
+                let to_write = left.min(zero_buf.len());
+                socket.write_all(&zero_buf[..to_write]).await.unwrap();
+                left -= to_write;
+            }
+            socket.flush().await.unwrap();
+        });
+
+        engine
+            .download_model_from_url("tiny", &format!("http://{address_2}/ggml-tiny.bin"), None)
+            .await
+            .expect("manual retry should resume and complete download");
+        server_2.await.unwrap();
+
+        assert!(model_path.exists());
+        assert!(!part_path.exists());
+        assert_eq!(std::fs::metadata(&model_path).unwrap().len(), total_size as u64);
+    }
+
+    #[tokio::test]
+    async fn stalled_chunk_triggers_timeout_and_resumes_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = WhisperEngine::new_with_models_dir(Some(dir.path().to_path_buf())).unwrap();
+        engine.discover_models().await.unwrap();
+
+        let total_size = 68 * 1024 * 1024_usize;
+        let first_chunk_len = 8 * 1024_usize;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // Attempt 1: send partial bytes then stall until client times out
+            let (mut socket1, _) = listener.accept().await.unwrap();
+            let mut req1 = [0_u8; 2048];
+            let _ = socket1.read(&mut req1).await.unwrap();
+            let headers1 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {total_size}\r\nConnection: close\r\n\r\n"
+            );
+            socket1.write_all(headers1.as_bytes()).await.unwrap();
+            let mut first_part = vec![0_u8; first_chunk_len];
+            first_part[..4].copy_from_slice(b"ggml");
+            socket1.write_all(&first_part).await.unwrap();
+            socket1.flush().await.unwrap();
+
+            // Attempt 2: accept resumed request while keeping socket1 open
+            let (mut socket2, _) = listener.accept().await.unwrap();
+            let mut req2 = [0_u8; 2048];
+            let n2 = socket2.read(&mut req2).await.unwrap();
+            let req2_str = String::from_utf8_lossy(&req2[..n2]).to_ascii_lowercase();
+            assert!(
+                req2_str.contains(&format!("range: bytes={first_chunk_len}-")),
+                "expected Range resume after stall timeout, got: {req2_str}"
+            );
+            let remaining = total_size - first_chunk_len;
+            let end_byte = total_size - 1;
+            let headers2 = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {first_chunk_len}-{end_byte}/{total_size}\r\nContent-Length: {remaining}\r\nConnection: close\r\n\r\n"
+            );
+            socket2.write_all(headers2.as_bytes()).await.unwrap();
+            let zero_buf = vec![0_u8; 256 * 1024];
+            let mut left = remaining;
+            while left > 0 {
+                let to_write = left.min(zero_buf.len());
+                socket2.write_all(&zero_buf[..to_write]).await.unwrap();
+                left -= to_write;
+            }
+            socket2.flush().await.unwrap();
+            drop(socket1);
+        });
+
+        let fast_stall_policy = DownloadRetryPolicy {
+            max_consecutive_failures: 3,
+            max_total_attempts: 5,
+            base_retry_delay: Duration::from_millis(10),
+            max_retry_delay: Duration::from_millis(20),
+            request_timeout: Duration::from_secs(2),
+            chunk_timeout: Duration::from_millis(150),
+        };
+
+        engine
+            .download_model_from_url_with_policy(
+                "tiny",
+                &format!("http://{address}/ggml-tiny.bin"),
+                None,
+                fast_stall_policy,
+            )
+            .await
+            .expect("stalled download should time out, reconnect with Range, and complete");
+        server.await.unwrap();
+
+        assert!(dir.path().join("ggml-tiny.bin").exists());
+        assert!(!partial_download_path(&dir.path().join("ggml-tiny.bin")).exists());
     }
 }

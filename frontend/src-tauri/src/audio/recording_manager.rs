@@ -489,11 +489,6 @@ impl RecordingManager {
         self.state.is_active()
     }
 
-    /// Get recording statistics
-    pub fn get_stats(&self) -> super::recording_state::RecordingStats {
-        self.state.get_stats()
-    }
-
     /// Get recording duration
     pub fn get_recording_duration(&self) -> Option<f64> {
         self.state.get_recording_duration()

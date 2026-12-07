@@ -27,6 +27,7 @@
                 "default-src": "'self'",
                 "style-src": "'self' 'unsafe-inline'",
                 "img-src": "'self' asset: http://asset.localhost https://asset.localhost data:",
+                "media-src": "'self' asset: http://asset.localhost https://asset.localhost",
                 "connect-src": "'self' http://localhost:11434 http://localhost:5167 http://localhost:8178 https://api.ollama.ai"
             },
             "assetProtocol": {
@@ -63,8 +64,6 @@
                         "store:default",
                         "notification:default",
                         "notification:allow-is-permission-granted",
-                        "updater:default",
-                        "process:default",
                         {
                             "identifier": "fs:scope",
                             "allow": [
@@ -84,7 +83,6 @@
         "longDescription": "Meetily 社区版是一款免费开源的 AI 会议助手。它可以录制会议、在本地转写音频，并使用本地模型或你选择的云服务生成 AI 摘要。录音与转录内容始终保存在你的设备上。",
         "category": "Productivity",
         "publisher": "Meetily",
-        "homepage": "https://meetily.ai",
         "targets": [
             "deb",
             "appimage",
@@ -93,7 +91,6 @@
             "app",
             "dmg"
         ],
-        "createUpdaterArtifacts": true,
         "icon": [
             "icons/icon.png",
             "icons/icon_512x512.png",
@@ -123,14 +120,6 @@
         },
         "windows": {
             "signCommand": "powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 -FilePath %1"
-        }
-    },
-    "plugins": {
-        "updater": {
-            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVDQTYzMUQ3ODc5N0M4MkEKUldRcXlKZUgxekdtN09DRkVWSHNpZlJseEVOUmpNd1dDSTNaLzZ3MXJGTnY3WW1pdnlOYjBpbkIK",
-            "endpoints": [
-                "https://github.com/Zackriya-Solutions/meeting-minutes/releases/latest/download/latest.json"
-            ]
         }
     }
 }

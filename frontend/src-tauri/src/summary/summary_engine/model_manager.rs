@@ -492,7 +492,7 @@ impl ModelManager {
         let response = request
             .send()
             .await
-            .map_err(|e| anyhow!("Failed to start download: {}", e))?;
+            .map_err(|e| anyhow!("启动下载失败：{}", e))?;
 
         // Check response status - 200 OK (full download) or 206 Partial Content (resume)
         let (total_size, resuming) = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
@@ -509,7 +509,7 @@ impl ModelManager {
         } else {
             let mut active = self.active_downloads.write().await;
             active.remove(model_name);
-            return Err(anyhow!("Download failed with status: {}", response.status()));
+            return Err(anyhow!("下载失败（HTTP {}）", response.status()));
         };
 
         log::info!("Total size: {} MB", total_size / (1024 * 1024));
@@ -580,7 +580,7 @@ impl ModelManager {
                     }
 
                     // Use special marker prefix to distinguish cancellation from other errors
-                    return Err(anyhow!("CANCELLED: Download cancelled by user"));
+                    return Err(anyhow!("CANCELLED: 用户已取消下载"));
                 }
             }
 
@@ -601,11 +601,11 @@ impl ModelManager {
                     {
                         let mut models = self.available_models.write().await;
                         if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::Error("Download timeout - No data received for 30 seconds".to_string());
+                            model_info.status = ModelStatus::Error("下载超时：连续 30 秒未收到数据".to_string());
                         }
                     }
 
-                    return Err(anyhow!("Download timeout - No data received for 30 seconds"));
+                    return Err(anyhow!("下载超时：连续 30 秒未收到数据"));
                 },
                 // Stream ended
                 Ok(None) => break,
@@ -624,13 +624,13 @@ impl ModelManager {
 
                             // Categorize error for user-friendly message
                             let error_msg = if e.is_timeout() {
-                                "Connection timeout - Check your internet"
+                                "连接超时，请检查网络连接"
                             } else if e.is_connect() {
-                                "Connection failed - Check your internet"
+                                "连接失败，请检查网络连接"
                             } else if e.is_body() {
-                                "Stream interrupted - Network unstable"
+                                "下载流中断，网络不稳定"
                             } else {
-                                "Download error"
+                                "下载出错"
                             };
 
                             // Set model status to Error (NOT NotDownloaded) so UI can show retry button
@@ -650,7 +650,7 @@ impl ModelManager {
             writer
                 .write_all(&chunk)
                 .await
-                .map_err(|e| anyhow!("Error writing to file: {}", e))?;
+                .map_err(|e| anyhow!("写入文件失败：{}", e))?;
 
             downloaded += chunk_len;
             bytes_since_last_report += chunk_len;

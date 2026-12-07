@@ -591,7 +591,7 @@ pub async fn api_save_model_config<R: Runtime>(
 
     log_info!("✅ Successfully saved model configuration to database");
     Ok(
-        serde_json::json!({ "status": "success", "message": "Model configuration saved successfully" }),
+        serde_json::json!({ "status": "success", "message": "模型配置已保存" }),
     )
 }
 
@@ -637,6 +637,14 @@ pub async fn api_get_transcript_config<R: Runtime>(
                 &config.provider,
                 &config.model
             );
+            if config.provider == "parakeet" {
+                log_info!("Parakeet does not support Chinese; using the default Whisper model.");
+                return Ok(Some(TranscriptConfig {
+                    provider: "localWhisper".to_string(),
+                    model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
+                    api_key: None,
+                }));
+            }
             match SettingsRepository::get_transcript_api_key(pool, &config.provider).await {
                 Ok(api_key) => {
                     log_info!("Successfully retrieved transcript config and API key.");
@@ -659,8 +667,8 @@ pub async fn api_get_transcript_config<R: Runtime>(
         Ok(None) => {
             log_info!("No transcript config found, returning default.");
             Ok(Some(TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+                provider: "localWhisper".to_string(),
+                model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
                 api_key: None,
             }))
         }
@@ -705,7 +713,7 @@ pub async fn api_save_transcript_config<R: Runtime>(
 
     log_info!("Successfully saved transcript configuration.");
     Ok(
-        serde_json::json!({ "status": "success", "message": "Transcript configuration saved successfully" }),
+        serde_json::json!({ "status": "success", "message": "转录配置已保存" }),
     )
 }
 
@@ -786,19 +794,19 @@ pub async fn api_delete_meeting<R: Runtime>(
             log_info!("Successfully deleted meeting {}", meeting_id);
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "Meeting deleted successfully"
+                "message": "会议已删除"
             }))
         }
         Ok(false) => {
             log_warn!("Meeting not found or already deleted: {}", meeting_id);
             Err(format!(
-                "Meeting not found or could not be deleted: {}",
+                "未找到该会议或无法删除：{}",
                 meeting_id
             ))
         }
         Err(e) => {
             log_error!("Error deleting meeting {}: {}", meeting_id, e);
-            Err(format!("Failed to delete meeting: {}", e))
+            Err(format!("删除会议失败：{}", e))
         }
     }
 }
@@ -825,11 +833,11 @@ pub async fn api_get_meeting<R: Runtime>(
         }
         Ok(None) => {
             log_warn!("Meeting not found: {}", meeting_id);
-            Err(format!("Meeting not found: {}", meeting_id))
+            Err(format!("未找到会议：{}", meeting_id))
         }
         Err(e) => {
             log_error!("Error retrieving meeting {}: {}", meeting_id, e);
-            Err(format!("Failed to retrieve meeting: {}", e))
+            Err(format!("获取会议详情失败：{}", e))
         }
     }
 }
@@ -858,11 +866,11 @@ pub async fn api_get_meeting_metadata<R: Runtime>(
         }
         Ok(None) => {
             log_warn!("Meeting not found: {}", meeting_id);
-            Err(format!("Meeting not found: {}", meeting_id))
+            Err(format!("未找到会议：{}", meeting_id))
         }
         Err(e) => {
             log_error!("Error retrieving meeting metadata {}: {}", meeting_id, e);
-            Err(format!("Failed to retrieve meeting metadata: {}", e))
+            Err(format!("获取会议信息失败：{}", e))
         }
     }
 }
@@ -917,7 +925,7 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
         }
         Err(e) => {
             log_error!("Error retrieving transcripts for meeting {}: {}", meeting_id, e);
-            Err(format!("Failed to retrieve transcripts: {}", e))
+            Err(format!("获取转录内容失败：{}", e))
         }
     }
 }
@@ -939,15 +947,15 @@ pub async fn api_save_meeting_title<R: Runtime>(
     match MeetingsRepository::update_meeting_title(pool, &meeting_id, &title).await {
         Ok(true) => {
             log_info!("Successfully saved meeting title");
-            Ok(serde_json::json!({"message": "Meeting title saved successfully"}))
+            Ok(serde_json::json!({"message": "会议标题已保存"}))
         }
         Ok(false) => {
             log_error!("No meeting found with id {}", meeting_id);
-            Err(format!("No meeting found with id {}", meeting_id))
+            Err(format!("未找到 ID 为 {} 的会议", meeting_id))
         }
         Err(e) => {
             log_error!("Failed to update meeting {}", e);
-            Err(format!("Failed to update meeting: {}", e))
+            Err(format!("更新会议标题失败：{}", e))
         }
     }
 }
@@ -975,7 +983,7 @@ pub async fn api_save_transcript<R: Runtime>(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| {
             log_error!("Failed to parse transcript segments: {}", e);
-            format!("Invalid transcript data format: {}. Please check the data structure.", e)
+            format!("转录数据格式无效：{}，请检查数据结构。", e)
         })?;
 
 
@@ -997,13 +1005,13 @@ pub async fn api_save_transcript<R: Runtime>(
             );
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "Transcript saved successfully",
+                "message": "转录已保存",
                 "meeting_id": meeting_id
             }))
         }
         Err(e) => {
             log_error!("Transcript save failed");
-            Err(format!("Failed to save transcript: {}", e))
+            Err(format!("保存转录失败：{}", e))
         }
     }
 }
@@ -1026,7 +1034,7 @@ pub async fn open_meeting_folder<R: Runtime>(
     .bind(&meeting_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Database error: {}", e))?;
+    .map_err(|e| format!("数据库错误：{}", e))?;
 
     match meeting {
         Some(m) => {
@@ -1037,7 +1045,7 @@ pub async fn open_meeting_folder<R: Runtime>(
                 let path = std::path::Path::new(&folder_path);
                 if !path.exists() {
                     log_warn!("Meeting folder path does not exist; meeting_id={}", meeting_id);
-                    return Err(format!("Recording folder not found: {}", folder_path));
+                    return Err(format!("未找到录音文件夹：{}", folder_path));
                 }
 
                 // Open folder based on OS
@@ -1046,7 +1054,7 @@ pub async fn open_meeting_folder<R: Runtime>(
                     std::process::Command::new("open")
                         .arg(&folder_path)
                         .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
+                        .map_err(|e| format!("打开文件夹失败：{}", e))?;
                 }
 
                 #[cfg(target_os = "windows")]
@@ -1054,7 +1062,7 @@ pub async fn open_meeting_folder<R: Runtime>(
                     std::process::Command::new("explorer")
                         .arg(&folder_path)
                         .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
+                        .map_err(|e| format!("打开文件夹失败：{}", e))?;
                 }
 
                 #[cfg(target_os = "linux")]
@@ -1062,19 +1070,19 @@ pub async fn open_meeting_folder<R: Runtime>(
                     std::process::Command::new("xdg-open")
                         .arg(&folder_path)
                         .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
+                        .map_err(|e| format!("打开文件夹失败：{}", e))?;
                 }
 
                 log_info!("Meeting folder opened; meeting_id={}", meeting_id);
                 Ok(())
             } else {
                 log_warn!("Meeting {} has no folder_path set", meeting_id);
-                Err("Recording folder path not available for this meeting".to_string())
+                Err("该会议暂无可用的录音文件夹路径".to_string())
             }
         }
         None => {
             log_warn!("Meeting not found: {}", meeting_id);
-            Err("Meeting not found".to_string())
+            Err("未找到该会议".to_string())
         }
     }
 }
@@ -1202,31 +1210,31 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
 
     // Validate required fields
     if endpoint.trim().is_empty() {
-        return Err("Endpoint URL is required".to_string());
+        return Err("请填写端点 URL".to_string());
     }
     if model.trim().is_empty() {
-        return Err("Model name is required".to_string());
+        return Err("请填写模型名称".to_string());
     }
 
     // Validate endpoint URL format
     if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
-        return Err("Endpoint must start with http:// or https://".to_string());
+        return Err("端点 URL 必须以 http:// 或 https:// 开头".to_string());
     }
 
     // Validate optional numeric parameters
     if let Some(temp) = temperature {
         if !(0.0..=2.0).contains(&temp) {
-            return Err("Temperature must be between 0.0 and 2.0".to_string());
+            return Err("温度（Temperature）必须在 0.0 到 2.0 之间".to_string());
         }
     }
     if let Some(top) = top_p {
         if !(0.0..=1.0).contains(&top) {
-            return Err("Top P must be between 0.0 and 1.0".to_string());
+            return Err("Top P 必须在 0.0 到 1.0 之间".to_string());
         }
     }
     if let Some(tokens) = max_tokens {
         if tokens < 1 {
-            return Err("Max tokens must be at least 1".to_string());
+            return Err("最大 Token 数必须至少为 1".to_string());
         }
     }
 
@@ -1249,12 +1257,12 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
             );
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "Custom OpenAI configuration saved successfully"
+                "message": "自定义 OpenAI 配置已保存"
             }))
         }
         Err(e) => {
             log_error!("Failed to save custom OpenAI config");
-            Err(format!("Failed to save custom OpenAI configuration: {}", e))
+            Err(format!("保存自定义 OpenAI 配置失败：{}", e))
         }
     }
 }
@@ -1284,7 +1292,7 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
         }
         Err(e) => {
             log_error!("❌ Failed to get custom OpenAI config: {}", e);
-            Err(format!("Failed to get custom OpenAI configuration: {}", e))
+            Err(format!("读取自定义 OpenAI 配置失败：{}", e))
         }
     }
 }
@@ -1306,7 +1314,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
     );
 
     if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
-        return Err("Endpoint must start with http:// or https://".to_string());
+        return Err("端点 URL 必须以 http:// 或 https:// 开头".to_string());
     }
 
     let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
@@ -1318,7 +1326,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|error| format!("Failed to create HTTP client: {}", error))?;
+        .map_err(|error| format!("创建 HTTP 客户端失败：{}", error))?;
     let mut request = client
         .post(&url)
         .header("Content-Type", "application/json")
@@ -1360,7 +1368,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                         );
                         Ok(serde_json::json!({
                             "status": "success",
-                            "message": "Connection successful and response validated",
+                            "message": "连接成功，接口响应验证通过",
                             "http_status": status.as_u16()
                         }))
                     }
@@ -1370,7 +1378,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                             endpoint_origin,
                             status
                         );
-                        Err("Endpoint is reachable but doesn't appear to be OpenAI-compatible. Response is missing 'choices' array or 'message.content' / 'message.reasoning_content' field.".to_string())
+                        Err("端点可访问，但返回内容不符合 OpenAI 兼容格式（缺少 choices 数组或 message.content / message.reasoning_content 字段）。".to_string())
                     }
                     Err(error) => {
                         log_warn!(
@@ -1378,7 +1386,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                             endpoint_origin,
                             status
                         );
-                        Err(format!("Endpoint is reachable but returned invalid JSON: {}. Response: {}", error, response_text))
+                        Err(format!("端点可访问，但返回的 JSON 格式无效：{}。响应内容：{}", error, response_text))
                     }
                 }
             } else {
@@ -1387,7 +1395,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                     endpoint_origin,
                     status
                 );
-                Err(format!("Connection failed with status {}: {}", status, response_text))
+                Err(format!("连接失败（HTTP {}）：{}", status, response_text))
             }
         }
         Err(error) => {
@@ -1397,11 +1405,11 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                 reqwest_error_class(&error)
             );
             if error.is_timeout() {
-                Err("Connection timed out. Please check the endpoint URL.".to_string())
+                Err("连接超时，请检查端点 URL 是否正确。".to_string())
             } else if error.is_connect() {
-                Err("Could not connect to endpoint. Please verify the URL is correct and the server is running.".to_string())
+                Err("无法连接到端点，请确认 URL 正确且目标服务正在运行。".to_string())
             } else {
-                Err(format!("Connection failed: {}", error))
+                Err(format!("连接失败：{}", error))
             }
         }
     }

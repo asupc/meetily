@@ -157,7 +157,7 @@ pub async fn import_and_initialize_database(
         .await
         .map_err(|e| {
             error!("Failed to import legacy database: {}", e);
-            format!("Failed to import database: {}", e)
+            format!("导入数据库失败：{}", e)
         })?;
 
     // Update app state with the new manager
@@ -181,7 +181,7 @@ pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| {
             error!("Failed to initialize fresh database: {}", e);
-            format!("Failed to initialize database: {}", e)
+            format!("初始化数据库失败：{}", e)
         })?;
 
     // Update app state with the new manager
@@ -204,11 +204,11 @@ pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
         error!("Failed to set default summary model config: {}", e);
     }
 
-    // Default Transcription Model: Parakeet
+    // 新数据库默认使用支持中文的 Whisper 模型。
     if let Err(e) = crate::database::repositories::setting::SettingsRepository::save_transcript_config(
         pool,
-        "parakeet",
-        crate::config::DEFAULT_PARAKEET_MODEL,
+        "localWhisper",
+        crate::config::DEFAULT_WHISPER_MODEL,
     ).await {
         error!("Failed to set default transcription model config: {}", e);
     }
@@ -254,7 +254,7 @@ pub async fn open_database_folder(app: AppHandle) -> Result<(), String> {
         std::process::Command::new("explorer")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -262,7 +262,7 @@ pub async fn open_database_folder(app: AppHandle) -> Result<(), String> {
         std::process::Command::new("open")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     #[cfg(target_os = "linux")]
@@ -270,7 +270,7 @@ pub async fn open_database_folder(app: AppHandle) -> Result<(), String> {
         std::process::Command::new("xdg-open")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     info!("Opened database folder: {}", folder_path);

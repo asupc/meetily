@@ -251,7 +251,7 @@ async fn run_retranscription<R: Runtime>(
                     &meeting_id_for_vad,
                     "vad",
                     overall_progress,
-                    &format!("Detecting speech segments... {}% ({} found)", vad_progress, segments_found),
+                    &format!("正在检测语音片段… {}%（已找到 {} 段）", vad_progress, segments_found),
                 );
 
                 // Return false to cancel if cancellation requested
@@ -343,7 +343,7 @@ async fn run_retranscription<R: Runtime>(
     for (i, segment) in processable_segments.iter().enumerate() {
         // Check for cancellation before each segment
         if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
-            return Err(anyhow!("Retranscription cancelled"));
+            return Err(anyhow!("重新转录已取消"));
         }
 
         // Calculate progress (25% to 80% range for transcription)
@@ -355,7 +355,7 @@ async fn run_retranscription<R: Runtime>(
             "transcribing",
             progress,
             &format!(
-                "Transcribing segment {} of {} ({:.1}s)...",
+                "正在转写第 {} / {} 段（{:.1} 秒）…",
                 i + 1,
                 processable_count,
                 segment_duration_sec
@@ -610,7 +610,7 @@ async fn get_configured_whisper_model<R: Runtime>(app: &AppHandle<R>) -> Result<
                 Ok(model)
             } else {
                 error!("Retranscription requires Whisper provider, but configured provider is: {}", provider);
-                Err(anyhow!("Retranscription requires Whisper. Current provider '{}' does not support retranscription with language selection.", provider))
+                Err(anyhow!("重新转录需要使用 Whisper。当前服务商「{}」不支持指定语言重新转录。", provider))
             }
         },
         None => {

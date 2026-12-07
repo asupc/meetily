@@ -408,11 +408,11 @@ pub(crate) async fn generate_summary(
                 result.map_err(|e| {
                     if e.is_timeout() {
                         format!(
-                            "LLM request timed out after {} seconds",
+                            "大模型请求在 {} 秒后超时",
                             REQUEST_TIMEOUT_DURATION.as_secs()
                         )
                     } else {
-                        format!("Failed to send request to LLM: {}", e)
+                        format!("向大模型发送请求失败：{}", e)
                     }
                 })?
             }
@@ -424,11 +424,11 @@ pub(crate) async fn generate_summary(
         request_future.await.map_err(|e| {
             if e.is_timeout() {
                 format!(
-                    "LLM request timed out after {} seconds",
+                    "大模型请求在 {} 秒后超时",
                     REQUEST_TIMEOUT_DURATION.as_secs()
                 )
             } else {
-                format!("Failed to send request to LLM: {}", e)
+                format!("向大模型发送请求失败：{}", e)
             }
         })?
     };
@@ -439,11 +439,11 @@ pub(crate) async fn generate_summary(
         let status = response.status();
         let error_body = await_or_cancel(response.text(), cancellation_token)
             .await?
-            .unwrap_or_else(|error| format!("Failed to read LLM error response body: {error}"));
+            .unwrap_or_else(|error| format!("读取大模型错误响应体失败：{error}"));
         if provider != &LLMProvider::Ollama || !ollama_rejects_reasoning_effort(status, &error_body) {
             warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
             return Err(format!(
-                "LLM API request failed with status {}: {}",
+                "大模型 API 请求失败（HTTP {}）：{}",
                 status, error_body
             ));
         }
@@ -452,7 +452,7 @@ pub(crate) async fn generate_summary(
         let mut retry_body = request_body;
         retry_body
             .as_object_mut()
-            .ok_or_else(|| "Failed to prepare Ollama compatibility retry".to_string())?
+            .ok_or_else(|| "准备 Ollama 兼容性重试请求失败".to_string())?
             .remove("reasoning_effort");
         let retry_future = client
             .post(api_url)
@@ -465,11 +465,11 @@ pub(crate) async fn generate_summary(
             .map_err(|e| {
                 if e.is_timeout() {
                     format!(
-                        "LLM retry request timed out after {} seconds",
+                        "大模型重试请求在 {} 秒后超时",
                         REQUEST_TIMEOUT_DURATION.as_secs()
                     )
                 } else {
-                    format!("Failed to send retry request to LLM: {}", e)
+                    format!("向大模型发送重试请求失败：{}", e)
                 }
             })?
     };
@@ -478,10 +478,10 @@ pub(crate) async fn generate_summary(
         let status = response.status();
         let error_body = await_or_cancel(response.text(), cancellation_token)
             .await?
-            .unwrap_or_else(|error| format!("Failed to read LLM error response body: {error}"));
+            .unwrap_or_else(|error| format!("读取大模型错误响应体失败：{error}"));
         warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
         return Err(format!(
-            "LLM API request failed with status {}: {}",
+            "大模型 API 请求失败（HTTP {}）：{}",
             status, error_body
         ));
     }
@@ -493,13 +493,13 @@ pub(crate) async fn generate_summary(
             cancellation_token,
         )
         .await?
-        .map_err(|e| format!("Failed to parse LLM response: {}", e))?;
+        .map_err(|e| format!("解析大模型响应失败：{}", e))?;
 
         info!("🐞 LLM Response received from Claude");
 
         let completion = chat_response
             .completion()
-            .ok_or("No text content in LLM response")?;
+            .ok_or("大模型响应中未包含文本内容")?;
         Ok(completion)
     } else {
         let chat_response = await_or_cancel(
@@ -507,7 +507,7 @@ pub(crate) async fn generate_summary(
             cancellation_token,
         )
         .await?
-        .map_err(|e| format!("Failed to parse LLM response: {}", e))?;
+        .map_err(|e| format!("解析大模型响应失败：{}", e))?;
 
         info!("🐞 LLM Response received from {}", provider_name(provider));
         chat_response.completion()

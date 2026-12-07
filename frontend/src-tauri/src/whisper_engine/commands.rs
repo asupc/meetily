@@ -147,7 +147,7 @@ pub async fn whisper_load_model(
         let result = engine
             .load_model(&model_name)
             .await
-            .map_err(|e| format!("Failed to load model: {}", e));
+            .map_err(|e| format!("加载模型失败：{}", e));
 
         // FIX 6: Emit model loading completed/failed event
         if result.is_ok() {
@@ -276,114 +276,6 @@ pub async fn whisper_validate_model_ready() -> Result<String, String> {
     }
 }
 
-/// Internal version of whisper_validate_model_ready that respects user's transcript config
-pub async fn whisper_validate_model_ready_with_config<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<String, String> {
-    let engine = {
-        let guard = WHISPER_ENGINE.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-
-    if let Some(engine) = engine {
-        // Check if a model is currently loaded
-        if engine.is_model_loaded().await {
-            if let Some(current_model) = engine.get_current_model().await {
-                log::info!("Model already loaded: {}", current_model);
-                return Ok(current_model);
-            }
-        }
-
-        // No model loaded - try to load user's configured model from transcript config
-        let model_to_load = match crate::api::api::api_get_transcript_config(
-            app.clone(),
-            app.state(),
-            None,
-        )
-        .await
-        {
-            Ok(Some(config)) => {
-                log::info!(
-                    "Got transcript config from API - provider: {}, model: {}",
-                    config.provider,
-                    config.model
-                );
-                if config.provider == "localWhisper" && !config.model.is_empty() {
-                    log::info!("Using user's configured model: {}", config.model);
-                    Some(config.model)
-                } else {
-                    log::info!(
-                        "API config uses non-local provider ({}) or empty model, will auto-select",
-                        config.provider
-                    );
-                    None
-                }
-            }
-            Ok(None) => {
-                log::info!("No transcript config found in API, will auto-select model");
-                None
-            }
-            Err(e) => {
-                log::warn!(
-                    "Failed to get transcript config from API: {}, will auto-select model",
-                    e
-                );
-                None
-            }
-        };
-
-        // Check available models
-        let models = engine
-            .discover_models()
-            .await
-            .map_err(|e| format!("发现模型失败：{}", e))?;
-
-        let available_models: Vec<_> = models
-            .iter()
-            .filter(|model| matches!(model.status, crate::whisper_engine::ModelStatus::Available))
-            .collect();
-
-        if available_models.is_empty() {
-            return Err(
-                "没有可用的 Whisper 模型，请先下载模型后再进行转录。"
-                    .to_string(),
-            );
-        }
-
-        // Try to load user's configured model if specified
-        let model_name = if let Some(configured_model) = model_to_load {
-            // Check if configured model is available
-            if available_models.iter().any(|m| m.name == configured_model) {
-                log::info!("Loading user's configured model: {}", configured_model);
-                configured_model
-            } else {
-                log::warn!(
-                    "Configured model '{}' not found, falling back to first available: {}",
-                    configured_model,
-                    available_models[0].name
-                );
-                available_models[0].name.clone()
-            }
-        } else {
-            // No configured model, use first available
-            log::info!(
-                "No configured model, loading first available: {}",
-                available_models[0].name
-            );
-            available_models[0].name.clone()
-        };
-
-        engine
-            .load_model(&model_name)
-            .await
-            .map_err(|e| format!("Failed to load model {}: {}", model_name, e))?;
-
-        Ok(model_name)
-    } else {
-        Err("Whisper 引擎尚未初始化".to_string())
-    }
-}
-
 #[command]
 pub async fn whisper_transcribe_audio(audio_data: Vec<f32>) -> Result<String, String> {
     let engine = {
@@ -397,7 +289,7 @@ pub async fn whisper_transcribe_audio(audio_data: Vec<f32>) -> Result<String, St
         engine
             .transcribe_audio(audio_data, language)
             .await
-            .map_err(|e| format!("Transcription failed: {}", e))
+            .map_err(|e| format!("转录失败：{}", e))
     } else {
         Err("Whisper 引擎尚未初始化".to_string())
     }
@@ -473,6 +365,7 @@ pub async fn whisper_download_model(
                 Ok(())
             }
             Err(e) => {
+                log::error!("Failed to download Whisper model {}: {}", model_name, e);
                 // Emit error event
                 if let Err(emit_e) = app_handle.emit(
                     "model-download-error",
@@ -483,7 +376,7 @@ pub async fn whisper_download_model(
                 ) {
                     log::error!("Failed to emit download error event: {}", emit_e);
                 }
-                Err(format!("Failed to download model: {}", e))
+                Err(format!("下载模型失败：{}", e))
             }
         }
     } else {
@@ -502,7 +395,7 @@ pub async fn whisper_cancel_download(model_name: String) -> Result<CancelDownloa
         engine
             .cancel_download(&model_name)
             .await
-            .map_err(|e| format!("Failed to cancel download: {}", e))
+            .map_err(|e| format!("取消下载失败：{}", e))
     } else {
         Err("Whisper 引擎尚未初始化".to_string())
     }
@@ -544,7 +437,7 @@ pub async fn open_models_folder() -> Result<(), String> {
         std::process::Command::new("explorer")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -552,7 +445,7 @@ pub async fn open_models_folder() -> Result<(), String> {
         std::process::Command::new("open")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     #[cfg(target_os = "linux")]
@@ -560,7 +453,7 @@ pub async fn open_models_folder() -> Result<(), String> {
         std::process::Command::new("xdg-open")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     log::info!("Opened models folder: {}", folder_path);

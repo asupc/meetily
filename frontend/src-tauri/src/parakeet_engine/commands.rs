@@ -92,7 +92,7 @@ pub async fn parakeet_load_model<R: Runtime>(
         let result = engine
             .load_model(&model_name)
             .await
-            .map_err(|e| format!("Failed to load Parakeet model: {}", e));
+            .map_err(|e| format!("加载 Parakeet 模型失败：{}", e));
 
         // Emit model loading completed/failed event
         if result.is_ok() {
@@ -225,8 +225,7 @@ pub async fn parakeet_validate_model_ready() -> Result<String, String> {
     }
 }
 
-/// Internal version of parakeet_validate_model_ready that respects user's transcript config
-/// This matches whisper_validate_model_ready_with_config for consistency
+/// 按用户保存的转录配置校验 Parakeet 模型。
 pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<String, String> {
@@ -471,7 +470,7 @@ pub async fn parakeet_download_model<R: Runtime>(
                 ) {
                     log::error!("Failed to emit parakeet download error event: {}", emit_error);
                 }
-                Err(format!("Failed to download Parakeet model: {}", error))
+                Err(format!("下载 Parakeet 模型失败：{}", error))
             }
         }
     } else {
@@ -492,7 +491,7 @@ pub async fn parakeet_cancel_download(
     engine
         .cancel_download(&model_name)
         .await
-        .map_err(|error| format!("Failed to cancel Parakeet download: {}", error))
+        .map_err(|error| format!("取消 Parakeet 下载失败：{}", error))
 }
 
 #[command]
@@ -553,7 +552,7 @@ pub async fn open_parakeet_models_folder() -> Result<(), String> {
         std::process::Command::new("explorer")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -561,7 +560,7 @@ pub async fn open_parakeet_models_folder() -> Result<(), String> {
         std::process::Command::new("open")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     #[cfg(target_os = "linux")]
@@ -569,7 +568,7 @@ pub async fn open_parakeet_models_folder() -> Result<(), String> {
         std::process::Command::new("xdg-open")
             .arg(&folder_path)
             .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
+            .map_err(|e| format!("打开文件夹失败：{}", e))?;
     }
 
     log::info!("Opened Parakeet models folder: {}", folder_path);

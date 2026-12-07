@@ -104,7 +104,7 @@ pub async fn api_save_meeting_summary<R: Runtime>(
         meeting_id
     );
     if !summary_is_renderable(&summary) {
-        return Err("Summary contains no visible content or model reasoning markers and was not saved.".into());
+        return Err("摘要不包含可见内容或包含模型推理标记，未保存。".into());
     }
     let pool = state.db_manager.pool();
 
@@ -113,7 +113,7 @@ pub async fn api_save_meeting_summary<R: Runtime>(
         Ok(true) => {
             log_info!("Summary saved successfully for meeting_id: {}", meeting_id);
             Ok(serde_json::json!({
-                "message": "Meeting summary saved successfully"
+                "message": "会议摘要已保存"
             }))
         }
         Ok(false) => {
@@ -121,7 +121,7 @@ pub async fn api_save_meeting_summary<R: Runtime>(
                 "Meeting not found or invalid JSON for meeting_id: {}",
                 meeting_id
             );
-            Err("Meeting not found or can't convert the json".into())
+            Err("未找到该会议或摘要数据格式无效".into())
         }
         Err(e) => {
             log_error!("Failed to save meeting summary for {}: {}", meeting_id, e);
@@ -450,7 +450,7 @@ pub async fn api_get_summary<R: Runtime>(
         }
         Err(e) => {
             log_error!("Error retrieving summary for {}: {}", meeting_id, e);
-            Err(format!("Failed to retrieve summary: {}", e))
+            Err(format!("获取摘要失败：{}", e))
         }
     }
 }
@@ -497,7 +497,7 @@ pub async fn api_process_transcript<R: Runtime>(
     let started_at = next_summary_start(Utc::now());
     SummaryProcessesRepository::create_or_reset_process(&pool, &m_id, started_at)
         .await
-        .map_err(|e| format!("Failed to initialize process: {}", e))?;
+        .map_err(|e| format!("初始化摘要任务失败：{}", e))?;
 
     let chunk_size = _chunk_size.unwrap_or(40000);
     let overlap = _overlap.unwrap_or(1000);
@@ -512,7 +512,7 @@ pub async fn api_process_transcript<R: Runtime>(
     )
     .await
     {
-        let message = format!("Failed to save transcript data: {}", error);
+        let message = format!("保存转录数据失败：{}", error);
         let _ = SummaryProcessesRepository::update_process_failed(
             &pool,
             &m_id,
@@ -545,7 +545,7 @@ pub async fn api_process_transcript<R: Runtime>(
 
     log_info!("🚀 Background task spawned for meeting_id: {}", &m_id);
     Ok(ProcessTranscriptResponse {
-        message: "Summary generation started".to_string(),
+        message: "已开始生成摘要".to_string(),
         process_id: started_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
     })
 }

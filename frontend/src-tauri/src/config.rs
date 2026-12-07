@@ -7,8 +7,7 @@
 /// 使用量化版 large-v3-turbo：中文准确率好，体积（约 547MB）接近原来的 Parakeet 模型。
 pub const DEFAULT_WHISPER_MODEL: &str = "large-v3-turbo-q5_0";
 
-/// Default Parakeet model for transcription when no preference is configured.
-/// This is the quantized version optimized for speed.
+/// Parakeet 的显式回退模型，仅用于仍支持该引擎的导入和重新转录路径。
 pub const DEFAULT_PARAKEET_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
 
 /// Whisper model catalog with metadata for all supported models.

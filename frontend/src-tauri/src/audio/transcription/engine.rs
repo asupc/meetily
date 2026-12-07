@@ -69,18 +69,18 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
             config
         }
         Ok(None) => {
-            info!("📝 No transcript config found, defaulting to parakeet");
+            info!("📝 No transcript config found, defaulting to Whisper");
             crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+                provider: "localWhisper".to_string(),
+                model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
                 api_key: None,
             }
         }
         Err(e) => {
-            warn!("⚠️ Failed to get transcript config: {}, defaulting to parakeet", e);
+            warn!("⚠️ Failed to get transcript config: {}, defaulting to Whisper", e);
             crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+                provider: "localWhisper".to_string(),
+                model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
                 api_key: None,
             }
         }
@@ -99,12 +99,9 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                 ));
             }
 
-            // Call the whisper validation command with config support
-            match crate::whisper_engine::commands::whisper_validate_model_ready_with_config(app).await {
-                Ok(model_name) => {
-                    info!("✅ Whisper model validation successful: {} is ready", model_name);
-                    Ok(())
-                }
+            // 预检与转录 worker 共用同一套选模逻辑。
+            match get_or_init_whisper(app).await {
+                Ok(_) => Ok(()),
                 Err(e) => {
                     warn!("❌ Whisper model validation failed: {}", e);
                     Err(e)
@@ -165,18 +162,18 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
             config
         }
         Ok(None) => {
-            info!("📝 No transcript config found, defaulting to parakeet");
+            info!("📝 No transcript config found, defaulting to Whisper");
             crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+                provider: "localWhisper".to_string(),
+                model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
                 api_key: None,
             }
         }
         Err(e) => {
-            warn!("⚠️ Failed to get transcript config: {}, defaulting to parakeet", e);
+            warn!("⚠️ Failed to get transcript config: {}, defaulting to Whisper", e);
             crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+                provider: "localWhisper".to_string(),
+                model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
                 api_key: None,
             }
         }
@@ -342,15 +339,15 @@ pub async fn get_or_init_whisper<R: Runtime>(
                 }
             }
             Ok(None) => {
-                info!("No transcript config found in API, falling back to 'small'");
-                "small".to_string()
+                info!("No transcript config found in API, using the default Whisper model");
+                crate::config::DEFAULT_WHISPER_MODEL.to_string()
             }
             Err(e) => {
                 warn!(
-                    "Failed to get transcript config from API: {}, falling back to 'small'",
+                    "Failed to get transcript config from API: {}, using the default Whisper model",
                     e
                 );
-                "small".to_string()
+                crate::config::DEFAULT_WHISPER_MODEL.to_string()
             }
         };
 
@@ -372,16 +369,28 @@ pub async fn get_or_init_whisper<R: Runtime>(
         );
     }
 
-    // Check if the desired model is available
+    // 旧配置指向未下载的模型时，录音预检和转录 worker 统一回退到首个已下载模型。
     let model_info = models.iter().find(|model| model.name == model_to_load);
-
-    if model_info.is_none() {
-        info!(
-            "Model '{}' not found in discovered models. Available models: {:?}",
-            model_to_load,
-            models.iter().map(|m| &m.name).collect::<Vec<_>>()
-        );
-    }
+    let model_to_load = match model_info {
+        Some(model) if !matches!(model.status, crate::whisper_engine::ModelStatus::Missing) => {
+            model_to_load
+        }
+        _ => {
+            if let Some(fallback_model) = models
+                .iter()
+                .find(|model| matches!(model.status, crate::whisper_engine::ModelStatus::Available))
+            {
+                warn!(
+                    "Configured model '{}' is unavailable, using downloaded model '{}'",
+                    model_to_load, fallback_model.name
+                );
+                fallback_model.name.clone()
+            } else {
+                model_to_load
+            }
+        }
+    };
+    let model_info = models.iter().find(|model| model.name == model_to_load);
 
     match model_info {
         Some(model) => {
