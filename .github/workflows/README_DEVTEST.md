@@ -19,7 +19,7 @@ The workflow runs via **manual dispatch only**:
 3. Click **Run workflow** button
 4. Configure options:
    - **Branch**: Select the branch to build
-   - **Sign the build**: Check to enable code signing (default: unchecked)
+   - **Sign the macOS and Windows builds**：勾选后启用系统代码签名（默认不勾选）。
    - **Upload build artifacts**: Check to upload artifacts (default: checked)
 5. Click **Run workflow** to start
 
@@ -27,7 +27,7 @@ The workflow runs via **manual dispatch only**:
 
 ### Sign the build
 - **Unchecked (default)**: Fast builds without code signing (~25-30 minutes)
-- **Checked**: Full code signing for all platforms (~35-45 minutes)
+- **启用**：对 macOS 和 Windows 安装包进行系统代码签名（约 35–45 分钟）；Linux 打包不受影响。
 
 ### Upload build artifacts
 - **Checked (default)**: Artifacts are uploaded and available for download
@@ -59,16 +59,12 @@ When signing is enabled:
 - Signs both MSI and NSIS installers
 - Verifies signatures with PowerShell
 
-### Linux
-- Uses **Tauri updater signing** (Ed25519)
-- Signs update manifests for auto-updater
-
 ## Build Artifacts
 
 Artifacts are automatically uploaded and retained for **14 days**:
 
-- **macOS**: `*.dmg`, `*.app`, `*.app.tar.gz`, `*.app.tar.gz.sig`
-- **Windows**: `*.msi`, `*.msi.sig`, `*.exe`, `*.exe.sig`
+- **macOS**：`*.dmg`、`*.app`
+- **Windows**：`*.msi`、`*.exe`
 - **Linux**: `*.deb`, `*.AppImage`, `*.rpm`
 
 ### Downloading Artifacts
@@ -95,10 +91,10 @@ Artifacts are automatically uploaded and retained for **14 days**:
 
 1. Go to Actions > Build and Test - DevTest
 2. Click "Run workflow"
-3. Check "Sign the build"
+3. 勾选 **Sign the macOS and Windows builds**。
 4. Click "Run workflow"
 
-**Result:** Builds with full code signing in ~35-45 minutes
+**结果：** 在约 35–45 分钟内构建各平台安装包，并对 macOS 和 Windows 安装包执行系统签名。
 
 ## Hardware Acceleration
 
@@ -129,7 +125,6 @@ Each platform uses optimal hardware acceleration:
 1. Check that all required secrets are configured:
    - `APPLE_CERTIFICATE`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`
    - `SM_HOST`, `SM_API_KEY`, `SM_CODE_SIGNING_CERT_SHA1_HASH`
-   - `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 2. Review workflow logs for specific error messages
 3. Try running without signing first to isolate the issue
 
@@ -174,6 +169,6 @@ Key configuration:
 
 - `build-macos.yml` - macOS-specific builds with signing
 - `build-windows.yml` - Windows-specific builds with signing
-- `build-linux.yml` - Linux-specific builds with signing
-- `build-test.yml` - All platforms with signing (pre-release)
+- `build-linux.yml`：构建并验证 Linux 安装包。
+- `build-test.yml`：预发布跨平台构建，包含 macOS 和 Windows 代码签名。
 - `release.yml` - Production release workflow

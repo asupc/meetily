@@ -77,7 +77,6 @@ This document provides a quick overview of all available CI/CD workflows in this
 **Key Features:**
 - Support for Ubuntu 22.04 and 24.04
 - Multiple bundle formats (DEB, AppImage, RPM)
-- Tauri updater signing
 - AppImage compatibility fixes
 - Package verification
 
@@ -97,10 +96,10 @@ This document provides a quick overview of all available CI/CD workflows in this
 ---
 
 ### 5. **build-test.yml** - Multi-Platform Test Builds
-**Purpose:** Test builds across all platforms with signing
+**用途：** 验证各平台的构建。
 
 **Key Features:**
-- Signing ON by default
+- 默认启用 macOS 和 Windows 代码签名。
 - All platforms in parallel
 - Uses reusable `build.yml` workflow
 - 30-day artifact retention
@@ -129,16 +128,12 @@ This document provides a quick overview of all available CI/CD workflows in this
 ---
 
 ### 7. **release.yml** - Production Release
-**Purpose:** Create official releases with signed binaries
+**用途：** 构建、上传并验证正式安装包，供维护者审核和手动发布。
 
-**Key Features:**
-- Signing REQUIRED
-- Creates GitHub Release (draft)
-- Version tags from `tauri.conf.json`
-- Uploads release assets
-- **macOS and Windows only** (Linux excluded from production releases)
-- Auto-generates `latest.json` for Tauri updater
-- **Auto-increment versioning**: If tag exists, auto-increments (e.g., `0.1.1` -> `0.1.1.1` -> `0.1.1.2`, up to `.100`)
+**主要功能：**
+- macOS 使用 Apple 代码签名和公证，Windows 使用 Authenticode 签名。
+- 从 `tauri.conf.json` 读取版本号并创建 GitHub Release 草稿；如果版本标签已存在，则停止发布。
+- 上传并验证 macOS、Windows 和 Linux 安装包。
 
 **Triggers:**
 - Manual dispatch only
@@ -147,20 +142,11 @@ This document provides a quick overview of all available CI/CD workflows in this
 - Ready to publish a new version
 - Creating official release artifacts
 
-**Outputs:**
-- GitHub Release (draft)
-- macOS: DMG installer, app.tar.gz (updater), .sig
-- Windows: MSI installer (signed), NSIS installer (signed), .sig files
-- Updater manifest: latest.json
-- Release notes auto-generated
-
-**Version Behavior:**
-- If `v0.1.1` tag doesn't exist: creates `v0.1.1`
-- If `v0.1.1` exists: creates `v0.1.1.1`
-- If `v0.1.1.1` exists: creates `v0.1.1.2`
-- Maximum: `v0.1.1.100` (then update `tauri.conf.json`)
-
-**Note:** Linux builds are not included in releases. Use `build-linux.yml` for Linux testing.
+**产物：**
+- GitHub Release 草稿及自动生成的发布说明
+- macOS：DMG 安装包
+- Windows：已签名的 MSI 和 NSIS 安装包
+- Linux：DEB 和 AppImage 安装包
 
 ---
 
@@ -216,17 +202,13 @@ This document provides a quick overview of all available CI/CD workflows in this
 - Choose Ubuntu version
 - Choose bundle types
 
-### "I need signed builds for all platforms..."
-- **Use `build-test.yml`** (manual dispatch)
-- All platforms
-- Signing enabled
-- Full verification
+### 跨平台测试与签名验证
+- 手动运行 `build-test.yml`，构建所有支持的平台。
+- 默认启用 macOS 和 Windows 代码签名。
 
-### "I'm ready to release..."
-- **Use `release.yml`** (manual dispatch)
-- Creates GitHub Release
-- All platforms, fully signed
-- Production-ready artifacts
+### 正式发布
+- 手动运行 `release.yml`，创建 GitHub Release 草稿。
+- 验证各平台的安装包后，再手动发布草稿。
 
 ---
 
@@ -254,9 +236,9 @@ Standalone (don't use build.yml):
 | `build-devtest.yml` | All | OFF | Fast | 14 days | Development |
 | `build-macos.yml` | macOS | Optional | Medium | 30 days | macOS dev |
 | `build-windows.yml` | Windows | Optional | Medium | 30 days | Windows dev |
-| `build-linux.yml` | Linux | Optional | Medium | 30 days | Linux dev |
-| `build-test.yml` | All | ON | Slow | 30 days | Pre-release |
-| `release.yml` | macOS + Windows | REQUIRED | Slow | Permanent | Release |
+| `build-linux.yml` | Linux | 不适用 | Medium | 30 days | Linux dev |
+| `build-test.yml` | All | macOS 和 Windows 默认启用 | Slow | 30 days | Pre-release |
+| `release.yml` | macOS、Windows 和 Linux | macOS 和 Windows 必须签名 | Slow | Permanent | Release |
 
 ---
 
@@ -291,10 +273,6 @@ All workflows require these secrets to be configured:
 - `SM_CLIENT_CERT_FILE_B64` - Client cert (base64)
 - `SM_CLIENT_CERT_PASSWORD` - Client cert password
 - `SM_CODE_SIGNING_CERT_SHA1_HASH` - Certificate hash
-
-### Tauri Updater (All Platforms)
-- `TAURI_SIGNING_PRIVATE_KEY` - Ed25519 private key
-- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` - Key password
 
 ### Application Configuration
 - `MEETILY_RSA_PUBLIC_KEY` - License validation public key
