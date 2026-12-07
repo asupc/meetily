@@ -16,15 +16,18 @@ export function SummaryLanguageSettings() {
   };
 
   return (
-    <div className="bg-background rounded-lg border border-border p-6 shadow-sm relative">
-      <div className="flex items-center gap-2 mb-2">
-        <Globe size={18} className="text-muted-foreground" />
-        <h3 className="text-lg font-semibold text-foreground">摘要语言</h3>
+    <div className="bg-card rounded-xl border border-border p-6 shadow-sm relative">
+      <div className="flex items-start gap-3.5 mb-4">
+        <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <Globe className="w-4 h-4" />
+        </div>
+        <div>
+          <h3 className="text-base font-semibold text-foreground">摘要语言</h3>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            固定一种语言作为新会议的默认摘要语言；未固定的语言会保留在摘要生成器中以便快速切换。
+          </p>
+        </div>
       </div>
-      <p className="text-sm text-muted-foreground mb-4">
-        Pin one language as the default for new meetings. Unpinned languages remain as
-        quick-switch options in the summary generator. Auto uses the dominant transcript language.
-      </p>
 
       <div className="flex flex-wrap items-center gap-2">
         {recents.map((code) => {
@@ -32,34 +35,38 @@ export function SummaryLanguageSettings() {
           return (
             <span
               key={code}
-              className={`inline-flex items-center rounded-full border text-sm overflow-hidden ${
+              className={`inline-flex items-center rounded-full border text-sm overflow-hidden transition-colors ${
                 isPinned
-                  ? 'bg-blue-50 border-blue-200 text-blue-800'
-                  : 'bg-muted border-border text-foreground'
+                  ? 'bg-blue-500/15 border-blue-500/40 text-blue-700 dark:text-blue-300'
+                  : 'bg-secondary border-border text-foreground hover:border-foreground/30'
               }`}
             >
               <button
                 type="button"
-                aria-label={isPinned ? `Unpin ${labelForCode(code)} as default` : `Pin ${labelForCode(code)} as default`}
+                aria-label={isPinned ? `取消固定 ${labelForCode(code)} 为默认` : `固定 ${labelForCode(code)} 为默认`}
                 aria-pressed={isPinned}
-                title={isPinned ? 'Click to unset as default' : 'Click to set as default'}
+                title={isPinned ? '点击取消默认语言' : '点击设为默认语言'}
                 onClick={() => togglePin(code)}
-                className={`flex items-center gap-1.5 pl-3 pr-2 py-1 hover:brightness-95 active:brightness-90 ${
-                  isPinned ? 'text-blue-800' : 'text-foreground'
+                className={`flex items-center gap-1.5 pl-3 pr-2 py-1.5 hover:bg-accent/50 transition-colors ${
+                  isPinned ? 'text-blue-700 dark:text-blue-300 font-medium' : 'text-foreground'
                 }`}
               >
                 <Pin
-                  size={14}
-                  className={isPinned ? 'text-blue-600' : 'text-muted-foreground'}
+                  size={13}
+                  className={isPinned ? 'text-blue-600 dark:text-blue-400' : 'text-muted-foreground'}
                   fill={isPinned ? 'currentColor' : 'none'}
                 />
                 {labelForCode(code)}
               </button>
               <button
                 type="button"
-                aria-label={`Remove ${labelForCode(code)}`}
+                aria-label={`移除 ${labelForCode(code)}`}
                 onClick={() => removeRecent(code)}
-                className={`pr-2.5 pl-0.5 py-1 leading-none ${isPinned ? 'text-blue-400 hover:text-blue-700' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`pr-2.5 pl-1 py-1.5 leading-none transition-colors ${
+                  isPinned
+                    ? 'text-blue-500 hover:text-blue-700 dark:hover:text-blue-200'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
               >
                 ×
               </button>
@@ -72,9 +79,9 @@ export function SummaryLanguageSettings() {
             <button
               type="button"
               disabled={recents.length >= 5}
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-3 py-1 text-sm text-muted-foreground hover:border-foreground/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-input bg-muted/50 px-3.5 py-1.5 text-sm text-muted-foreground hover:border-blue-500/50 hover:text-foreground hover:bg-accent/60 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             >
-              ＋ Add language
+              ＋ 添加语言
             </button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-auto p-0 border-0 shadow-none bg-transparent">
@@ -91,10 +98,10 @@ export function SummaryLanguageSettings() {
         </Popover>
       </div>
 
-      <p className="text-xs text-muted-foreground mt-3">
+      <p className="text-xs text-muted-foreground mt-3.5">
         {pinned
-          ? `Default: ${labelForCode(pinned)} - click it again to unset. Max 5 quick-switch options.`
-          : 'Click any language to set it as your default. Max 5 quick-switch options.'}
+          ? `当前默认：${labelForCode(pinned)}（再次点击可取消默认，最多保留 5 个快捷语言）`
+          : '点击任意语言标签可将其设为默认摘要语言，最多支持 5 个快捷切换项。'}
       </p>
     </div>
   );

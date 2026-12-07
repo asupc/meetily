@@ -7,6 +7,7 @@ import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
 import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
+import { Sparkles, Bot } from 'lucide-react';
 
 interface SummaryModelSettingsProps {
   refetchTrigger?: number; // Change this to trigger refetch
@@ -123,24 +124,43 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   };
 
   return (
-    <div className='flex flex-col gap-4'>
-      <div className="bg-background rounded-lg border border-border p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-foreground mb-2">自动摘要</h3>
-            <p className="text-sm text-muted-foreground">会议结束后自动生成摘要（停止时）</p>
+    <div className="space-y-6">
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-foreground">自动摘要</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                会议录音停止后自动调用摘要模型生成结构化会议纪要
+              </p>
+            </div>
           </div>
-          <Switch checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />
+          <div className="flex items-center gap-3 shrink-0">
+            <span className={`text-xs font-medium ${isAutoSummary ? 'text-blue-600 dark:text-blue-400' : 'text-muted-foreground'}`}>
+              {isAutoSummary ? '已开启' : '已关闭'}
+            </span>
+            <Switch checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />
+          </div>
         </div>
       </div>
 
       <SummaryLanguageSettings />
 
-      <div className="bg-background rounded-lg border border-border p-6 shadow-sm">
-        <h3 className="text-lg font-semibold mb-4">摘要模型配置</h3>
-        <p className="text-sm text-muted-foreground mb-6">
-          Configure the AI model used for generating meeting summaries.
-        </p>
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex items-start gap-3.5 mb-5">
+          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+            <Bot className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-base font-semibold text-foreground">摘要模型配置</h3>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              配置用于生成会议摘要的本地或云端大语言模型。
+            </p>
+          </div>
+        </div>
 
         <ModelSettingsModal
           modelConfig={modelConfig}

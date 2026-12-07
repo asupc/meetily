@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import Analytics from '@/lib/analytics';
+import { t } from '@/lib/i18n';
 
 /**
  * Shows the recording notification toast with compliance message.
@@ -19,21 +19,21 @@ export async function showRecordingNotification(): Promise<void> {
     if (showNotification) {
       let dontShowAgain = false;
 
-      const toastId = toast.info('🔴 已开始录音', {
+      const toastId = toast.info(t('recording.startNotificationTitle'), {
         description: (
           <div className="space-y-3 min-w-[280px]">
             <p className="text-sm font-medium text-foreground">
-              Inform all participants this meeting is being recorded.
+              {t('recording.startNotificationBody')}
             </p>
-            <label className="flex items-center gap-2 text-xs cursor-pointer hover:bg-blue-100 p-2 rounded transition-colors">
+            <label className="flex items-center gap-2 text-xs cursor-pointer hover:bg-blue-100 dark:hover:bg-blue-950/60 p-2 rounded transition-colors">
               <input
                 type="checkbox"
                 onChange={(e) => {
                   dontShowAgain = e.target.checked;
                 }}
-                className="rounded border-border text-blue-600 focus:ring-blue-500 focus:ring-2"
+                className="rounded border-border text-blue-600 dark:text-blue-400 focus:ring-blue-500 focus:ring-2"
               />
-              <span className="select-none text-foreground">不再提示</span>
+              <span className="select-none text-foreground">{t('recording.dontShowAgain')}</span>
             </label>
             <button
               onClick={async () => {
@@ -43,12 +43,11 @@ export async function showRecordingNotification(): Promise<void> {
                   await store.set('show_recording_notification', false);
                   await store.save();
                 }
-                Analytics.trackButtonClick('recording_notification_acknowledged', 'toast');
                 toast.dismiss(toastId);
               }}
               className="w-full px-3 py-1.5 bg-foreground text-background text-xs rounded hover:bg-foreground/90 transition-colors font-medium"
             >
-              I've Notified Participants
+              {t('recording.notifyParticipants')}
             </button>
           </div>
         ),

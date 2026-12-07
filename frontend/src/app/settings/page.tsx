@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Settings2, Mic, Database as DatabaseIcon, SparkleIcon, FlaskConical } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
@@ -11,6 +11,7 @@ import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { useConfig } from '@/contexts/ConfigContext';
+import { DEFAULT_WHISPER_MODEL } from '@/constants/modelDefaults';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
 // Tabs configuration (constant)
@@ -26,10 +27,7 @@ export default function SettingsPage() {
   const router = useRouter();
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
 
-  // Animation state for tabs
   const [activeTab, setActiveTab] = useState('general');
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [underlineStyle, setUnderlineStyle] = useState({ left: 0, width: 0 });
 
   // Load saved transcript configuration on mount
   useEffect(() => {
@@ -40,7 +38,7 @@ export default function SettingsPage() {
           console.log('Loaded saved transcript config:', config);
           setTranscriptModelConfig({
             provider: config.provider || 'localWhisper',
-            model: config.model || 'large-v3',
+            model: config.model || DEFAULT_WHISPER_MODEL,
             apiKey: config.apiKey || null
           });
         }
@@ -51,85 +49,80 @@ export default function SettingsPage() {
     loadTranscriptConfig();
   }, [setTranscriptModelConfig]);
 
-  // Update underline position when active tab changes
-  useLayoutEffect(() => {
-    const activeIndex = TABS.findIndex(tab => tab.value === activeTab);
-    const activeTabElement = tabRefs.current[activeIndex];
-
-    if (activeTabElement) {
-      const { offsetLeft, offsetWidth } = activeTabElement;
-      setUnderlineStyle({ left: offsetLeft, width: offsetWidth });
-    }
-  }, [activeTab]);
-
   return (
-    <div className="h-screen bg-muted flex flex-col">
-      {/* Fixed Header */}
-      <div className="sticky top-0 z-10 bg-muted border-b border-border">
-        <div className="max-w-6xl mx-auto px-8 py-6">
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => router.back()}
-              className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-              <span>返回</span>
-            </button>
-            <h1 className="text-3xl font-bold">设置</h1>
+    <Tabs value={activeTab} onValueChange={setActiveTab} className="h-screen bg-muted flex flex-col">
+      {/* Fixed Header + Integrated Segmented Navigation */}
+      <div className="sticky top-0 z-20 bg-background/95 dark:bg-card/90 backdrop-blur-md border-b border-border shadow-sm">
+        <div className="max-w-4xl mx-auto px-6 pt-5 pb-4">
+          <div className="flex items-center justify-between gap-4 mb-4">
+            <div className="flex items-center gap-3.5">
+              <button
+                type="button"
+                onClick={() => router.back()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card dark:bg-secondary/70 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-accent hover:border-foreground/30 transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>返回</span>
+              </button>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-foreground leading-tight">设置</h1>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  管理应用偏好、录音设备、本地转录引擎与 AI 摘要模型
+                </p>
+              </div>
+            </div>
           </div>
+
+          {/* Segmented Pill Tabs */}
+          <TabsList className="w-full sm:w-auto inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 rounded-xl bg-muted dark:bg-background/80 border border-border h-auto">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.value;
+              return (
+                <TabsTrigger
+                  key={tab.value}
+                  value={tab.value}
+                  className="relative flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors bg-transparent border-0 shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none text-muted-foreground hover:text-foreground data-[state=active]:text-blue-600 dark:data-[state=active]:text-blue-400"
+                >
+                  {isActive && (
+                    <motion.div
+                      layoutId="settings-active-pill"
+                      className="absolute inset-0 rounded-lg bg-card dark:bg-secondary border border-border shadow-sm"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <Icon className="w-4 h-4 relative z-10 shrink-0" />
+                  <span className="relative z-10">{tab.label}</span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
         </div>
       </div>
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="max-w-6xl mx-auto p-8 pt-6">
-          {/* Tabs */}
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="bg-transparent relative rounded-none border-b border-border p-0 h-auto">
-              {TABS.map((tab, index) => {
-                const Icon = tab.icon;
-                return (
-                  <TabsTrigger
-                    key={tab.value}
-                    value={tab.value}
-                    ref={el => { tabRefs.current[index] = el }}
-                    className="flex items-center gap-2 px-6 py-4 bg-transparent rounded-none border-0 data-[state=active]:bg-transparent data-[state=active]:text-blue-600 data-[state=active]:shadow-none text-muted-foreground hover:text-foreground relative z-10"
-                  >
-                    <Icon className="w-4 h-4" />
-                    {tab.label}
-                  </TabsTrigger>
-                );
-              })}
-
-              <motion.div
-                className="absolute bottom-0 z-20 h-0.5 bg-blue-600"
-                layoutId="underline"
-                style={{ left: underlineStyle.left, width: underlineStyle.width }}
-                transition={{ type: 'spring', stiffness: 400, damping: 40 }}
-              />
-            </TabsList>
-
-            <TabsContent value="general">
-              <PreferenceSettings />
-            </TabsContent>
-            <TabsContent value="recording">
-              <RecordingSettings />
-            </TabsContent>
-            <TabsContent value="Transcriptionmodels">
-              <TranscriptSettings
-                transcriptModelConfig={transcriptModelConfig}
-                setTranscriptModelConfig={setTranscriptModelConfig}
-              />
-            </TabsContent>
-            <TabsContent value="summaryModels">
-              <SummaryModelSettings />
-            </TabsContent>
-            <TabsContent value="beta" className="mt-6">
-              <BetaSettings />
-            </TabsContent>
-          </Tabs>
+      <div className="flex-1 overflow-y-auto custom-scrollbar">
+        <div className="max-w-4xl mx-auto px-6 py-6 pb-12">
+          <TabsContent value="general" className="mt-0 focus-visible:outline-none">
+            <PreferenceSettings />
+          </TabsContent>
+          <TabsContent value="recording" className="mt-0 focus-visible:outline-none">
+            <RecordingSettings />
+          </TabsContent>
+          <TabsContent value="Transcriptionmodels" className="mt-0 focus-visible:outline-none">
+            <TranscriptSettings
+              transcriptModelConfig={transcriptModelConfig}
+              setTranscriptModelConfig={setTranscriptModelConfig}
+            />
+          </TabsContent>
+          <TabsContent value="summaryModels" className="mt-0 focus-visible:outline-none">
+            <SummaryModelSettings />
+          </TabsContent>
+          <TabsContent value="beta" className="mt-0 focus-visible:outline-none">
+            <BetaSettings />
+          </TabsContent>
         </div>
       </div>
-    </div>
+    </Tabs>
   );
-};
+}

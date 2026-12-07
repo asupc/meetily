@@ -7,7 +7,6 @@ import { AudioBackendSelector } from './AudioBackendSelector';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import Analytics from '@/lib/analytics';
 import {
   AudioDevice,
   SelectedDevices,
@@ -115,34 +114,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
     await fetchDevices();
   };
 
-  // Helper function to detect device category and Bluetooth status
-  const labelFor = (id: string) => {
-    const match = devices.find(d => d.name === id);
-    return match ? deviceLabel(match) : id;
-  };
-
-  const getDeviceMetadata = (deviceName: string | null) => {
-    if (deviceName === null) return { isBluetooth: false, category: 'default' };
-    const nameLower = deviceName.toLowerCase();
-
-    // Detect if it's Bluetooth
-    const isBluetooth = nameLower.includes('airpods')
-      || nameLower.includes('bluetooth')
-      || nameLower.includes('wireless')
-      || nameLower.includes('wh-')  // Sony WH-* series
-      || nameLower.includes('bt ');
-
-    // Categorize device
-    let category = 'wired';
-    if (nameLower.includes('airpods')) {
-      category = 'airpods';
-    } else if (isBluetooth) {
-      category = 'bluetooth';
-    }
-
-    return { isBluetooth, category };
-  };
-
   // Handle microphone device selection
   const handleMicDeviceChange = (optionValue: string) => {
     const deviceName = decodeDeviceOption(optionValue);
@@ -152,14 +123,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
       micDevice: deviceName
     };
     onDeviceChange(newDevices);
-
-    // Track device selection analytics with enhanced metadata
-    const metadata = getDeviceMetadata(deviceName === null ? null : labelFor(deviceName));
-    Analytics.track('microphone_selected', {
-      device_category: metadata.category,
-      is_bluetooth: metadata.isBluetooth.toString(),
-      has_system_audio: (!!selectedDevices.systemDevice).toString()
-    }).catch(err => console.error('Failed to track microphone selection:', err));
   };
 
   // Handle system audio device selection
@@ -171,14 +134,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
       systemDevice: deviceName
     };
     onDeviceChange(newDevices);
-
-    // Track device selection analytics with enhanced metadata
-    const metadata = getDeviceMetadata(deviceName === null ? null : labelFor(deviceName));
-    Analytics.track('system_audio_selected', {
-      device_category: metadata.category,
-      is_bluetooth: metadata.isBluetooth.toString(),
-      has_microphone: (!!selectedDevices.micDevice).toString()
-    }).catch(err => console.error('Failed to track system audio selection:', err));
   };
 
   // Start audio level monitoring
@@ -253,28 +208,31 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           {/*   {isMonitoring ? 'Stop Test' : 'Test Mic'} */}
           {/* </button> */}
           <button
+            type="button"
             onClick={handleRefresh}
             disabled={refreshing || disabled}
-            className="h-8 w-8 p-0 inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
+            title="刷新设备列表"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border bg-card dark:bg-secondary/70 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:pointer-events-none disabled:opacity-50"
           >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>刷新设备</span>
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="p-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md">
+        <div className="p-3 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md">
           {error}
         </div>
       )}
 
-      <div className="space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Microphone Selection */}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <Mic className="h-4 w-4 text-muted-foreground" />
+            <Mic className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <Label htmlFor="mic-selection" className="text-sm font-medium text-foreground">
-              Microphone
+              麦克风 <span className="text-xs font-normal text-muted-foreground">(Microphone)</span>
             </Label>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -283,11 +241,11 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
                   aria-label="关于麦克风选择"
                   className="text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
                 >
-                  <CircleHelp aria-hidden="true" className="h-4 w-4" />
+                  <CircleHelp aria-hidden="true" className="h-3.5 w-3.5" />
                 </button>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                Choose a mic to record. Default follows your system’s selected microphone.
+                选择要录制的麦克风，默认选项将跟随系统当前麦克风设置。
               </TooltipContent>
             </Tooltip>
           </div>
@@ -304,7 +262,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
               {selectedDevices.micDevice &&
                 !isDeviceAvailable(devices, 'Input', selectedDevices.micDevice) && (
                   <SelectItem value={encodeDeviceOption(selectedDevices.micDevice)}>
-                    {cachedDeviceLabel(selectedDevices.micDevice)} — Unavailable — choose a device
+                    {cachedDeviceLabel(selectedDevices.micDevice)}（当前不可用，请重新选择）
                   </SelectItem>
                 )}
               {inputDevices.map((device) => (
@@ -360,9 +318,9 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
         {/* System Audio Selection */}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <Speaker className="h-4 w-4 text-muted-foreground" />
+            <Speaker className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <Label htmlFor="system-selection" className="text-sm font-medium text-foreground">
-              System Audio
+              系统音频 <span className="text-xs font-normal text-muted-foreground">(System Audio)</span>
             </Label>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -371,11 +329,11 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
                   aria-label="关于系统音频选择"
                   className="text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
                 >
-                  <CircleHelp aria-hidden="true" className="h-4 w-4" />
+                  <CircleHelp aria-hidden="true" className="h-3.5 w-3.5" />
                 </button>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                Choose audio to record. Default follows your system’s selected output.
+                选择要录制的系统音频输出，默认选项将跟随系统当前输出设备。
               </TooltipContent>
             </Tooltip>
           </div>
@@ -393,7 +351,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
               {selectedDevices.systemDevice &&
                 !isDeviceAvailable(devices, 'Output', selectedDevices.systemDevice) && (
                   <SelectItem value={encodeDeviceOption(selectedDevices.systemDevice)}>
-                    {cachedDeviceLabel(selectedDevices.systemDevice)} — Unavailable — choose a device
+                    {cachedDeviceLabel(selectedDevices.systemDevice)}（当前不可用，请重新选择）
                   </SelectItem>
                 )}
               {outputDevices.map((device) => (
@@ -410,20 +368,20 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           {outputDevices.length === 0 && (
             <p className="text-xs text-muted-foreground">未找到系统音频设备</p>
           )}
-
-          {/* Backend Selection - available on all platforms */}
-          {!disabled && (
-            <div className="pt-3 border-t border-border">
-              <AudioBackendSelector disabled={disabled} />
-            </div>
-          )}
         </div>
       </div>
 
+      {/* Backend Selection - available on all platforms */}
+      {!disabled && (
+        <div className="pt-3 border-t border-border">
+          <AudioBackendSelector disabled={disabled} />
+        </div>
+      )}
+
       {/* Info text */}
-      <div className="text-xs text-muted-foreground space-y-1">
-        <p>• <strong>麦克风：</strong> 录制你的声音和环境声</p>
-        <p>• <strong>系统音频：</strong> 录制电脑播放的声音（音乐、通话等）</p>
+      <div className="text-xs text-muted-foreground space-y-1 pt-1">
+        <p>• <strong className="text-foreground/80">麦克风：</strong>录制你的声音和环境声</p>
+        <p>• <strong className="text-foreground/80">系统音频：</strong>录制电脑播放的声音（会议通话、视频音频等）</p>
       </div>
     </div>
   );

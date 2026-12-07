@@ -121,7 +121,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
         <DialogHeader>
           <DialogTitle className="text-2xl">欢迎使用 Meetily！</DialogTitle>
           <DialogDescription className="text-base pt-2">
-            Do you have data from a previous Meetily installation?
+            您是否有旧版 Meetily 的历史数据需要导入？
           </DialogDescription>
         </DialogHeader>
 
@@ -135,7 +135,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
           {/* Browse Section */}
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              Select your previous Meetily folder, backend directory, or database file:
+              请选择旧版 Meetily 文件夹、后端目录或数据库文件：
             </p>
 
             <button
@@ -146,7 +146,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
               {importState === 'selecting' || importState === 'detecting' ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  <span>{importState === 'selecting' ? 'Selecting...' : '正在检测数据库…'}</span>
+                  <span>{importState === 'selecting' ? '正在选择…' : '正在检测数据库…'}</span>
                 </>
               ) : (
                 <>
@@ -159,12 +159,12 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
           {/* Detection Result */}
           {detectedPath && (
-            <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
+            <div className="p-3 bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900 rounded-lg">
               <div className="flex items-start gap-2">
-                <CheckCircle2 className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
+                <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400 mt-0.5 flex-shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-green-800">已找到数据库！</p>
-                  <p className="text-xs text-green-700 mt-1 break-all">{detectedPath}</p>
+                  <p className="text-sm font-medium text-green-800 dark:text-green-300">已找到数据库！</p>
+                  <p className="text-xs text-green-700 dark:text-green-300 mt-1 break-all">{detectedPath}</p>
                 </div>
               </div>
             </div>
@@ -172,11 +172,11 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
           {/* Error Message */}
           {importState === 'error' && errorMessage && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+            <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg">
               <div className="flex items-start gap-2">
-                <XCircle className="h-5 w-5 text-red-600 mt-0.5 flex-shrink-0" />
+                <XCircle className="h-5 w-5 text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0" />
                 <div className="flex-1">
-                  <p className="text-sm text-red-800">{errorMessage}</p>
+                  <p className="text-sm text-red-800 dark:text-red-300">{errorMessage}</p>
                 </div>
               </div>
             </div>
@@ -212,7 +212,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
                 <div className="w-full border-t border-border"></div>
               </div>
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-background text-muted-foreground">or</span>
+                <span className="px-2 bg-background text-muted-foreground">或</span>
               </div>
             </div>
 
@@ -221,7 +221,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
               disabled={isLoading}
               className="w-full px-4 py-3 border-2 border-border text-foreground rounded-lg hover:bg-muted disabled:bg-muted disabled:cursor-not-allowed transition-colors"
             >
-              Start Fresh (No Import)
+              全新开始（不导入）
             </button>
           </div>
         </div>

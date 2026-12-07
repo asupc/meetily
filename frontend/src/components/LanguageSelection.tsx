@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Globe } from 'lucide-react';
-import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { languageNameZh } from '@/lib/i18n/languages';
@@ -129,7 +128,6 @@ export function LanguageSelection({
   disabled = false,
   provider = 'localWhisper'
 }: LanguageSelectionProps) {
-  const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
 
   // Parakeet only supports auto-detection (doesn't support manual language selection)
@@ -138,22 +136,14 @@ export function LanguageSelection({
     ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
     : LANGUAGES;
 
-  const handleLanguageChange = async (languageCode: string) => {
-    setSaving(true);
+  const handleLanguageChange = (languageCode: string) => {
     try {
       // Save language preference to localStorage and sync to backend
       setSelectedLanguage(languageCode);
       onLanguageChange(languageCode);
       console.log('Language preference saved:', languageCode);
 
-      // Track language selection analytics
       const selectedLang = LANGUAGES.find(lang => lang.code === languageCode);
-      await Analytics.track('language_selected', {
-        language_code: languageCode,
-        language_name: selectedLang?.name || 'Unknown',
-        is_auto_detect: (languageCode === 'auto').toString(),
-        is_auto_translate: (languageCode === 'auto-translate').toString()
-      });
 
       // Show success toast
       const languageName = selectedLang?.name || languageCode;
@@ -165,8 +155,6 @@ export function LanguageSelection({
       toast.error("保存语言偏好失败", {
         description: error instanceof Error ? error.message : String(error)
       });
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -188,7 +176,7 @@ export function LanguageSelection({
         <select
           value={selectedLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
-          disabled={disabled || saving}
+          disabled={disabled}
           className="w-full px-3 py-2 text-sm bg-background border border-border rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 disabled:bg-muted disabled:text-muted-foreground"
         >
           {availableLanguages.map((language) => (
@@ -201,7 +189,7 @@ export function LanguageSelection({
 
         {/* Parakeet language limitation warning */}
         {isParakeet && (
-          <div className="p-2 bg-amber-50 border border-amber-200 rounded text-amber-800">
+          <div className="p-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded text-amber-800 dark:text-amber-300">
             <p className="font-medium">ℹ️ Parakeet 语言支持</p>
             <p className="mt-1 text-xs">Parakeet 目前只支持自动语言检测，无法手动选择语言，也不支持中文。需要中文转写请切换到 Whisper。</p>
           </div>
@@ -213,13 +201,13 @@ export function LanguageSelection({
             <strong>当前：</strong> {selectedLanguageName}
           </p>
           {selectedLanguage === 'auto' && (
-            <div className="p-2 bg-yellow-50 border border-yellow-200 rounded text-yellow-800">
+            <div className="p-2 bg-yellow-50 dark:bg-yellow-950/40 border border-yellow-200 dark:border-yellow-900 rounded text-yellow-800 dark:text-yellow-300">
               <p className="font-medium">⚠️ 自动检测可能产生错误结果</p>
               <p className="mt-1">为获得最佳准确率，请选择具体语言（如中文、英语、西班牙语等）</p>
             </div>
           )}
           {selectedLanguage === 'auto-translate' && (
-            <div className="p-2 bg-blue-50 border border-blue-200 rounded text-blue-800">
+            <div className="p-2 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded text-blue-800 dark:text-blue-300">
               <p className="font-medium">🌐 翻译模式已启用</p>
               <p className="mt-1">所有音频将自动翻译为英文。适用于需要英文输出的多语言会议。</p>
             </div>

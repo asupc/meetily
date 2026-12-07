@@ -10,7 +10,6 @@ import { ModelConfig } from '@/components/ModelSettingsModal';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import Analytics from '@/lib/analytics';
 
 import {
   detectAndCacheSummaryLanguage,
@@ -69,7 +68,6 @@ interface UseSummaryGenerationProps {
   initialSummary?: SummaryProcessResponse | null;
   meeting: {
     id: string;
-    created_at: string;
   };
   transcripts: Transcript[];
   modelConfig: ModelConfig;
@@ -105,13 +103,6 @@ export function useSummaryGeneration({
   visibleMeetingIdRef.current = meeting.id;
   const generationIdRef = useRef(0);
   const activeProcessIdRef = useRef<string | null>(null);
-  const trackedAttemptRef = useRef<{
-    generationId: number;
-    startedAt: number;
-    provider: ModelConfig['provider'];
-    model: ModelConfig['model'];
-    finished: boolean;
-  } | null>(null);
   const { startSummaryPolling, stopSummaryPolling } = useSidebar();
 
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
@@ -131,29 +122,10 @@ export function useSummaryGeneration({
     }
   }, []);
 
-  const finishGeneration = useCallback(async (
-    generationId: number,
-    outcome: 'ok' | 'fallback' | 'generation_error' | 'empty_result' | 'cancelled'
-  ) => {
-    const attempt = trackedAttemptRef.current;
-    if (!attempt || attempt.generationId !== generationId || attempt.finished) {
-      return;
-    }
-    attempt.finished = true;
-    await Analytics.trackSummaryGenerationCompleted(
-      attempt.provider,
-      attempt.model,
-      outcome === 'ok' || outcome === 'fallback',
-      (Date.now() - attempt.startedAt) / 1000,
-      outcome === 'ok' ? undefined : outcome,
-    );
-  }, []);
-
-  const failGeneration = useCallback(async (
+  const failGeneration = useCallback((
     generationId: number,
     isRegeneration: boolean,
     message: string,
-    outcome: 'generation_error' | 'empty_result' = 'generation_error',
   ) => {
     if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
       return;
@@ -164,8 +136,7 @@ export function useSummaryGeneration({
     toast.error(`${isRegeneration ? '重新生成摘要失败' : '生成摘要失败'}`, {
       description: message,
     });
-    await finishGeneration(generationId, outcome);
-  }, [finishGeneration, meeting.id]);
+  }, [meeting.id]);
 
   const handlePollingResult = useCallback(async (
     pollingResult: SummaryProcessResponse,
@@ -183,7 +154,7 @@ export function useSummaryGeneration({
         });
       } catch (error) {
         console.error('Failed to reload summary after cancellation:', error);
-        await failGeneration(generationId, isRegeneration,
+        failGeneration(generationId, isRegeneration,
           '摘要生成已取消，但已保存的摘要无法重新加载。请重新打开此会议。');
         return;
       }
@@ -195,7 +166,6 @@ export function useSummaryGeneration({
       setSummaryStatus(restoredSummary ? 'completed' : 'idle');
       setSummaryError(null);
       activeProcessIdRef.current = null;
-      await finishGeneration(generationId, 'cancelled');
       return;
     }
 
@@ -210,7 +180,7 @@ export function useSummaryGeneration({
           });
         } catch (error) {
           console.error('Failed to reload previous summary after generation failure:', error);
-          await failGeneration(generationId, isRegeneration,
+          failGeneration(generationId, isRegeneration,
             `${errorMessage}. The saved summary could not be reloaded. Please reopen this meeting.`);
           return;
         }
@@ -226,20 +196,18 @@ export function useSummaryGeneration({
             description: `${errorMessage}。已恢复之前的摘要。`,
           });
           activeProcessIdRef.current = null;
-          await finishGeneration(generationId, 'generation_error');
           return;
         }
       }
-      await failGeneration(generationId, isRegeneration, errorMessage);
+      failGeneration(generationId, isRegeneration, errorMessage);
       return;
     }
 
     if (pollingResult.status === 'completed') {
       const summary = parseSummaryContent(pollingResult.data);
       if (!summary) {
-        await failGeneration(generationId, isRegeneration,
+        failGeneration(generationId, isRegeneration,
           '摘要生成完成但没有可见内容，请重试。',
-          'empty_result',
         );
         return;
       }
@@ -267,12 +235,8 @@ export function useSummaryGeneration({
       if (meetingName && onMeetingUpdated) {
         await onMeetingUpdated();
       }
-      await finishGeneration(
-        generationId,
-        metadata.normalizationFallback ? 'fallback' : 'ok',
-      );
     }
-  }, [failGeneration, finishGeneration, meeting.id, onMeetingUpdated, setAiSummary, updateMeetingTitle]);
+  }, [failGeneration, meeting.id, onMeetingUpdated, setAiSummary, updateMeetingTitle]);
 
   // Keep polling attached across ordinary rerenders without retaining stale view callbacks.
   const pollingResultRef = useRef(handlePollingResult);
@@ -315,11 +279,6 @@ export function useSummaryGeneration({
     customPrompt?: string;
     isRegeneration?: boolean;
   }) => {
-    const previousAttempt = trackedAttemptRef.current;
-    if (previousAttempt && !previousAttempt.finished) {
-      await finishGeneration(previousAttempt.generationId, 'cancelled');
-    }
-
     const generationId = ++generationIdRef.current;
     activeProcessIdRef.current = null;
     setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
@@ -327,27 +286,10 @@ export function useSummaryGeneration({
 
     try {
       if (!transcriptText.trim()) {
-        await failGeneration(generationId, isRegeneration, '没有可用的转录文本，请先添加文本。', 'empty_result');
+        failGeneration(generationId, isRegeneration, '没有可用的转录文本，请先添加文本。');
         return;
       }
 
-      const timeSinceRecording = (Date.now() - new Date(meeting.created_at).getTime()) / 60000;
-      trackedAttemptRef.current = {
-        generationId,
-        startedAt: Date.now(),
-        provider: modelConfig.provider,
-        model: modelConfig.model,
-        finished: false,
-      };
-      await Analytics.trackSummaryGenerationStarted(
-        modelConfig.provider,
-        modelConfig.model,
-        transcriptText.length,
-        timeSinceRecording,
-      );
-      if (customPrompt.trim()) {
-        await Analytics.trackCustomPromptUsed(customPrompt.trim().length);
-      }
       toast.info(`${isRegeneration ? '正在重新生成摘要…' : '正在生成摘要…'}`, {
         description: `使用 ${modelConfig.provider}/${modelConfig.model}`,
         duration: 3000,
@@ -383,12 +325,10 @@ export function useSummaryGeneration({
       startSummaryPolling(meeting.id, processId, result =>
         pollingResultRef.current(result, generationId, isRegeneration));
     } catch (error) {
-      await failGeneration(generationId, isRegeneration, error instanceof Error ? error.message : '摘要生成失败。');
+      failGeneration(generationId, isRegeneration, error instanceof Error ? error.message : '摘要生成失败。');
     }
   }, [
     failGeneration,
-    finishGeneration,
-    meeting.created_at,
     meeting.id,
     modelConfig,
     onMeetingUpdated,
@@ -539,7 +479,6 @@ export function useSummaryGeneration({
       activeProcessIdRef.current = null;
       setSummaryStatus('idle');
       setSummaryError(null);
-      await finishGeneration(generationId, 'cancelled');
       toast.info('摘要生成已停止', {
         description: '你可以随时生成新的摘要',
         duration: 3000,
@@ -561,7 +500,6 @@ export function useSummaryGeneration({
         stopSummaryPolling(meeting.id, processId);
         setSummaryStatus('idle');
         setSummaryError(null);
-        await finishGeneration(generationId, 'cancelled');
         toast.info('摘要生成已停止', {
           description: '你随时可以重新生成摘要',
           duration: 3000,
@@ -582,7 +520,7 @@ export function useSummaryGeneration({
         });
       }
     }
-  }, [finishGeneration, meeting.id, stopSummaryPolling]);
+  }, [meeting.id, stopSummaryPolling]);
 
   return {
     summaryStatus,

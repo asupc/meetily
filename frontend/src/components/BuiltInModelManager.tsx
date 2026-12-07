@@ -260,7 +260,7 @@ export function BuiltInModelManager({
     return (
       <div className="text-center py-8 text-muted-foreground">
         <RefreshCw className="mx-auto h-8 w-8 animate-spin mb-2" />
-        Loading models...
+        正在加载模型…
       </div>
     );
   }
@@ -270,7 +270,7 @@ export function BuiltInModelManager({
     return (
       <Alert>
         <AlertDescription>
-          No models found. Download a model to get started with Built-in AI.
+          未找到可用模型，请先下载模型以开始使用内置 AI。
         </AlertDescription>
       </Alert>
     );
@@ -301,13 +301,10 @@ export function BuiltInModelManager({
             <div
               key={model.name}
               className={cn(
-                'p-4 rounded-lg border transition-colors',
-                modelIsDownloading
-                  ? 'bg-background border-border'
-                  : 'bg-card',
+                'p-4 rounded-xl border transition-all',
                 selectedModel === model.name
-                  ? 'ring-2 ring-foreground border-foreground'
-                  : 'border-border hover:border-foreground/30',
+                  ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm'
+                  : 'bg-muted/50 border-border hover:border-foreground/30 hover:bg-accent/40',
                 isAvailable && !modelIsDownloading && 'cursor-pointer'
               )}
               onClick={() => {
@@ -320,29 +317,29 @@ export function BuiltInModelManager({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="min-w-0 break-words text-base font-bold leading-snug text-foreground">{model.display_name || model.name}</span>
+                    <span className="min-w-0 break-words text-base font-semibold leading-snug text-foreground">{model.display_name || model.name}</span>
                     {isAvailable && (
                       <>
-                        <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-green-600">
-                          <span className="h-2 w-2 rounded-full bg-green-600"></span>
-                          Ready
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                          已就绪
                         </span>
                         {selectedModel === model.name && (
-                          <span className="shrink-0 rounded bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">
-                            Selected
+                          <span className="shrink-0 rounded-full bg-blue-600 px-2 py-0.5 text-xs font-medium text-white">
+                            当前使用
                           </span>
                         )}
                       </>
                     )}
                     {isCorrupted && (
-                      <span className="flex shrink-0 items-center gap-1 rounded bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700">
+                      <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
                         <BadgeAlert className="h-3 w-3" />
-                        Corrupted
+                        文件损坏
                       </span>
                     )}
                     {isError && (
-                      <span className="shrink-0 rounded bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700">
-                        Error
+                      <span className="shrink-0 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
+                        出错
                       </span>
                     )}
                   </div>
@@ -351,16 +348,16 @@ export function BuiltInModelManager({
                   {/* Not Downloaded - Show Download button */}
                   {isNotDownloaded && !modelIsDownloading && (
                     <Button
-                      variant="outline"
+                      variant="blue"
                       size="sm"
-                      className="min-w-[100px]"
+                      className="min-w-[92px] bg-blue-600 hover:bg-blue-700"
                       onClick={(e) => {
                         e.stopPropagation();
                         downloadModel(model.name);
                       }}
                     >
-                      <Download className="mr-2 h-4 w-4" />
-                      Download
+                      <Download className="h-4 w-4" />
+                      下载
                     </Button>
                   )}
                   {/* Downloading - Show Cancel button */}
@@ -368,13 +365,13 @@ export function BuiltInModelManager({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="min-w-[100px]"
+                      className="min-w-[92px]"
                       onClick={(e) => {
                         e.stopPropagation();
                         cancelDownload(model.name);
                       }}
                     >
-                      Cancel
+                      取消
                     </Button>
                   )}
                   {/* Error - Show Retry button */}
@@ -382,14 +379,14 @@ export function BuiltInModelManager({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="min-w-[100px]"
+                      className="min-w-[92px]"
                       onClick={(e) => {
                         e.stopPropagation();
                         downloadModel(model.name);
                       }}
                     >
-                      <RefreshCw className="mr-2 h-4 w-4" />
-                      Retry
+                      <RefreshCw className="h-4 w-4" />
+                      重试
                     </Button>
                   )}
                   {/* Corrupted - Show both Retry and Delete buttons */}
@@ -403,8 +400,8 @@ export function BuiltInModelManager({
                           downloadModel(model.name);
                         }}
                       >
-                        <RefreshCw className="mr-2 h-4 w-4" />
-                        Retry
+                        <RefreshCw className="h-4 w-4" />
+                        重试
                       </Button>
                       <Button
                         variant="outline"
@@ -414,15 +411,16 @@ export function BuiltInModelManager({
                           deleteModel(model.name);
                         }}
                       >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Delete
+                        <Trash2 className="h-4 w-4" />
+                        删除
                       </Button>
                     </>
                   )}
                   {/* Available - Show small trash icon (only if not currently selected) */}
                   {isAvailable && !modelIsDownloading && selectedModel !== model.name && (
                     <button
-                      className="p-2 rounded hover:bg-accent transition-colors text-muted-foreground hover:text-red-600"
+                      type="button"
+                      className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 transition-colors text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
                       onClick={(e) => {
                         e.stopPropagation();
                         deleteModel(model.name);
@@ -436,10 +434,10 @@ export function BuiltInModelManager({
               </div>
               <div className="text-sm text-muted-foreground">
                 {model.description && (
-                  <p className="mb-1">{model.description}</p>
+                  <p className="mb-2">{model.description}</p>
                 )}
                 {(isError || isCorrupted) && (
-                  <p className="mb-1 text-xs text-red-600">
+                  <p className="mb-2 text-xs text-red-600 dark:text-red-400">
                     {isError && typeof model.status === 'object' && 'Error' in model.status
                       ? (model.status as any).Error
                       : isCorrupted
@@ -447,8 +445,13 @@ export function BuiltInModelManager({
                       : '发生错误'}
                   </p>
                 )}
-                <div className="text-xs text-muted-foreground">
-                  <span>{formatSummaryModelSizeLabelFromMb(model.size_mb)} • {model.context_size} tokens</span>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span className="px-2 py-0.5 rounded-md bg-secondary border border-border">
+                    {formatSummaryModelSizeLabelFromMb(model.size_mb)}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-secondary border border-border">
+                    {model.context_size} tokens
+                  </span>
                 </div>
                 </div>
               </div>
@@ -457,12 +460,12 @@ export function BuiltInModelManager({
               {modelIsDownloading && progress !== undefined && (
                 <div className="mt-3 pt-3 border-t border-border">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-sm font-medium text-foreground">正在下载…</span>
-                    <span className="text-sm font-semibold text-foreground">
+                    <span className="text-sm font-medium text-blue-600 dark:text-blue-400">正在下载…</span>
+                    <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
                       {Math.round(progress)}%
                     </span>
                   </div>
-                  <div className="text-sm text-muted-foreground mb-2">
+                  <div className="text-xs text-muted-foreground mb-2">
                     {progressInfo?.totalMb > 0 ? (
                       <>
                         {progressInfo.downloadedMb.toFixed(1)} MiB / {progressInfo.totalMb.toFixed(1)} MiB
@@ -476,9 +479,9 @@ export function BuiltInModelManager({
                       <span>{formatSummaryModelSizeLabelFromMb(model.size_mb)}</span>
                     )}
                   </div>
-                  <div className="w-full h-2.5 bg-border rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-foreground rounded-full transition-all duration-300"
+                      className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full transition-all duration-300"
                       style={{ width: `${progress}%` }}
                     />
                   </div>

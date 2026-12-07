@@ -88,23 +88,13 @@ export function SetupOverviewStep() {
 
 
         {/* CTA Section */}
-        <div className="w-full max-w-xs space-y-4">
+        <div className="w-full max-w-xs">
           <Button
             onClick={handleContinue}
             className="w-full h-11 bg-foreground hover:bg-foreground/90 text-background"
           >
             开始
           </Button>
-          <div className="text-center">
-            <a
-              href="https://github.com/Zackriya-Solutions/meeting-minutes"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-muted-foreground hover:underline"
-            >
-              在 GitHub 上反馈问题
-            </a>
-          </div>
         </div>
       </div>
     </OnboardingContainer>

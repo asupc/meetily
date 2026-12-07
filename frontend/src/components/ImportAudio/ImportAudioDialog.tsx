@@ -169,13 +169,6 @@ export function ImportAudioDialog({
     const name = selectedModelKey.slice(colonIndex + 1);
     return availableModels.find((m) => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
-  const isParakeetModel = selectedModel?.provider === 'parakeet';
-
-  useEffect(() => {
-    if (isParakeetModel && selectedLang !== 'auto') {
-      setSelectedLang('auto');
-    }
-  }, [isParakeetModel, selectedLang]);
 
   const handleSelectFile = async () => {
     const info = await selectFile();
@@ -190,7 +183,7 @@ export function ImportAudioDialog({
     await startImport(
       fileInfo.path,
       title || fileInfo.filename,
-      isParakeetModel ? null : selectedLang === 'auto' ? null : selectedLang,
+      selectedLang === 'auto' ? null : selectedLang,
       selectedModel?.name || null,
       selectedModel?.provider || null
     );
@@ -235,23 +228,23 @@ export function ImportAudioDialog({
           <DialogTitle className="flex items-center gap-2">
             {isProcessing ? (
               <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                Importing Audio...
+                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+                正在导入音频…
               </>
             ) : error ? (
               <>
-                <AlertCircle className="h-5 w-5 text-red-600" />
-                Import Failed
+                <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
+                导入失败
               </>
             ) : status === 'complete' ? (
               <>
-                <CheckCircle2 className="h-5 w-5 text-green-600" />
-                Import Complete
+                <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
+                导入完成
               </>
             ) : (
               <>
-                <Upload className="h-5 w-5 text-blue-600" />
-                Import Audio File
+                <Upload className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                导入音频文件
               </>
             )}
           </DialogTitle>
@@ -259,7 +252,7 @@ export function ImportAudioDialog({
             {isProcessing
               ? progress?.message || '正在处理音频…'
               : error
-              ? 'An error occurred during import'
+              ? '导入过程中发生错误'
               : '导入音频文件，创建带转录内容的新会议'}
           </DialogDescription>
         </DialogHeader>
@@ -271,7 +264,7 @@ export function ImportAudioDialog({
               {fileInfo ? (
                 <div className="bg-muted rounded-lg p-4 space-y-3">
                   <div className="flex items-start gap-3">
-                    <FileAudio className="h-8 w-8 text-blue-600 flex-shrink-0" />
+                    <FileAudio className="h-8 w-8 text-blue-600 dark:text-blue-400 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-foreground truncate">{fileInfo.filename}</p>
                       <div className="flex items-center gap-4 text-sm text-muted-foreground mt-1">
@@ -283,7 +276,7 @@ export function ImportAudioDialog({
                           <HardDrive className="h-3.5 w-3.5" />
                           {formatFileSize(fileInfo.size_bytes)}
                         </span>
-                        <span className="text-blue-600 font-medium">{fileInfo.format}</span>
+                        <span className="text-blue-600 dark:text-blue-400 font-medium">{fileInfo.format}</span>
                       </div>
                     </div>
                   </div>
@@ -302,7 +295,7 @@ export function ImportAudioDialog({
                   </div>
 
                   <Button variant="outline" size="sm" onClick={handleSelectFile} className="w-full">
-                    Choose Different File
+                    重新选择文件
                   </Button>
                 </div>
               ) : (
@@ -312,12 +305,12 @@ export function ImportAudioDialog({
                     {status === 'validating' ? (
                       <>
                         <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        Validating...
+                        正在校验…
                       </>
                     ) : (
                       <>
                         <Upload className="h-4 w-4 mr-2" />
-                        Select Audio File
+                        选择音频文件
                       </>
                     )}
                   </Button>
@@ -343,36 +336,24 @@ export function ImportAudioDialog({
                   {showAdvanced && (
                     <div className="p-3 pt-0 space-y-4 border-t">
                       {/* Language selector */}
-                      {!isParakeetModel ? (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Globe className="h-4 w-4 text-muted-foreground" />
-                            <span className="text-sm font-medium">语言</span>
-                          </div>
-                          <Select value={selectedLang} onValueChange={setSelectedLang}>
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder="选择语言" />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-60">
-                              {LANGUAGES.map((lang) => (
-                                <SelectItem key={lang.code} value={lang.code}>
-                                  {lang.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <Globe className="h-4 w-4 text-muted-foreground" />
+                          <span className="text-sm font-medium">语言</span>
                         </div>
-                      ) : (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Globe className="h-4 w-4 text-muted-foreground" />
-                            <span className="text-sm font-medium">语言</span>
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            Parakeet 不支持手动选择语言，只能自动检测，且不支持中文。中文转写请使用 Whisper。
-                          </p>
-                        </div>
-                      )}
+                        <Select value={selectedLang} onValueChange={setSelectedLang}>
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="选择语言" />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-60">
+                            {LANGUAGES.map((lang) => (
+                              <SelectItem key={lang.code} value={lang.code}>
+                                {lang.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
 
                       {/* Model selector */}
                       {availableModels.length > 0 && (
@@ -402,6 +383,11 @@ export function ImportAudioDialog({
                           </Select>
                         </div>
                       )}
+                      {!loadingModels && availableModels.length === 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          暂无已下载的 Whisper 模型，请先在“设置 → 转录”中下载。
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -430,8 +416,8 @@ export function ImportAudioDialog({
 
           {/* Error display */}
           {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-              <p className="text-sm text-red-800">{error}</p>
+            <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg p-3">
+              <p className="text-sm text-red-800 dark:text-red-300">{error}</p>
             </div>
           )}
         </div>
@@ -440,31 +426,31 @@ export function ImportAudioDialog({
           {!isProcessing && !error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
+                取消
               </Button>
               <Button
                 onClick={handleStartImport}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!fileInfo}
+                disabled={!fileInfo || loadingModels || !selectedModel}
               >
                 <Upload className="h-4 w-4 mr-2" />
-                Import
+                开始导入
               </Button>
             </>
           )}
           {isProcessing && (
             <Button variant="outline" onClick={handleCancel}>
               <X className="h-4 w-4 mr-2" />
-              Cancel
+              取消
             </Button>
           )}
           {error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Close
+                关闭
               </Button>
               <Button onClick={reset} variant="outline">
-                Try Again
+                重试
               </Button>
             </>
           )}

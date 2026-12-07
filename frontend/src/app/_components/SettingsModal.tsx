@@ -89,7 +89,7 @@ export function SettingsModals({
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-foreground mb-1">
-                    Summarization Model
+                    摘要模型
                   </label>
                   <div className="flex space-x-2">
                     <select
@@ -129,7 +129,7 @@ export function SettingsModals({
                   <div>
                     <h4 className="text-lg font-bold mb-4">可用的 Ollama 模型</h4>
                     {error && (
-                      <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+                      <div className="bg-red-100 dark:bg-red-950/60 border border-red-400 dark:border-red-700 text-red-700 dark:text-red-300 px-4 py-3 rounded mb-4">
                         {error}
                       </div>
                     )}
@@ -137,13 +137,13 @@ export function SettingsModals({
                       {models.map((model) => (
                         <div
                           key={model.id}
-                          className={`bg-background p-4 rounded-lg shadow cursor-pointer transition-colors ${modelConfig.model === model.name ? 'ring-2 ring-blue-500 bg-blue-50' : 'hover:bg-muted'
+                          className={`bg-background p-4 rounded-lg shadow cursor-pointer transition-colors ${modelConfig.model === model.name ? 'ring-2 ring-blue-500 bg-blue-50 dark:bg-blue-950/40' : 'hover:bg-muted'
                             }`}
                           onClick={() => setModelConfig((prev: ModelConfig) => ({ ...prev, model: model.name }))}
                         >
                           <h3 className="font-bold">{model.name}</h3>
-                          <p className="text-muted-foreground">Size: {model.size}</p>
-                          <p className="text-muted-foreground">Modified: {model.modified}</p>
+                          <p className="text-muted-foreground">大小：{model.size}</p>
+                          <p className="text-muted-foreground">更新：{model.modified}</p>
                         </div>
                       ))}
                     </div>
@@ -159,7 +159,7 @@ export function SettingsModals({
               onClick={() => onClose('modelSettings')}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
             >
-              Done
+              完成
             </button>
           </div>
         </div>
@@ -191,8 +191,8 @@ export function SettingsModals({
           <div className="mt-6 flex justify-end">
             <button
               onClick={() => {
-                const micDevice = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : 'Default';
-                const systemDevice = selectedDevices.systemDevice ? cachedDeviceLabel(selectedDevices.systemDevice) : 'Default';
+                const micDevice = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : '默认';
+                const systemDevice = selectedDevices.systemDevice ? cachedDeviceLabel(selectedDevices.systemDevice) : '默认';
                 toast.success("已选择设备", {
                   description: `麦克风：${micDevice}，系统音频：${systemDevice}`
                 });
@@ -200,7 +200,7 @@ export function SettingsModals({
               }}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
             >
-              Done
+              完成
             </button>
           </div>
         </div>
@@ -235,7 +235,7 @@ export function SettingsModals({
               onClick={() => onClose('languageSettings')}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
             >
-              Done
+              完成
             </button>
           </div>
         </div>
@@ -304,14 +304,14 @@ export function SettingsModals({
     {modals.errorAlert && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <Alert className="max-w-md mx-4 border-red-200 bg-background shadow-xl dark:border-red-900">
-          <AlertTitle className="text-red-800">录音已停止</AlertTitle>
-          <AlertDescription className="text-red-700">
+          <AlertTitle className="text-red-800 dark:text-red-300">录音已停止</AlertTitle>
+          <AlertDescription className="text-red-700 dark:text-red-300">
             {messages.errorAlert}
             <button
               onClick={() => onClose('errorAlert')}
-              className="ml-2 text-red-600 hover:text-red-800 underline"
+              className="ml-2 text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 underline"
             >
-              Dismiss
+              关闭
             </button>
           </AlertDescription>
         </Alert>
@@ -322,14 +322,14 @@ export function SettingsModals({
     {modals.chunkDropWarning && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <Alert className="max-w-lg mx-4 border-yellow-200 bg-background shadow-xl dark:border-yellow-900">
-          <AlertTitle className="text-yellow-800">转录性能警告</AlertTitle>
-          <AlertDescription className="text-yellow-700">
+          <AlertTitle className="text-yellow-800 dark:text-yellow-300">转录性能警告</AlertTitle>
+          <AlertDescription className="text-yellow-700 dark:text-yellow-300">
             {messages.chunkDropWarning}
             <button
               onClick={() => onClose('chunkDropWarning')}
-              className="ml-2 text-yellow-600 hover:text-yellow-800 underline"
+              className="ml-2 text-yellow-600 dark:text-yellow-400 hover:text-yellow-800 dark:hover:text-yellow-300 underline"
             >
-              Dismiss
+              关闭
             </button>
           </AlertDescription>
         </Alert>

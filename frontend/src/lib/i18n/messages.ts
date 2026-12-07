@@ -55,7 +55,6 @@ export const zhCN = {
   'sidebar.startRecording': '开始录音',
   'sidebar.recordingInProgress': '录音进行中…',
   'sidebar.importAudio': '导入音频',
-  'sidebar.sendFeedback': '发送反馈',
   'sidebar.editMeetingTitle': '编辑会议标题',
   'sidebar.deleteMeeting': '删除会议',
   'sidebar.editMeetingTitleDialog': '编辑会议标题',
@@ -74,6 +73,7 @@ export const zhCN = {
   'recording.initializing': '正在初始化录音…',
   'recording.saved': '录音已保存',
   'recording.startNotificationTitle': '🔴 已开始录音',
+  'recording.startNotificationBody': '请告知所有参会者，本次会议正在录音。',
   'recording.notifyParticipants': '我已告知参会者',
   'recording.dontShowAgain': '不再提示',
   'recording.deviceErrorTitle': '录音失败',
@@ -136,6 +136,13 @@ export const zhCN = {
   'meeting.summaryTab': '摘要',
   'meeting.transcriptPanel': '转录面板 {percent}%',
   'meeting.recording': '录音',
+  'meeting.audioPlayback': '会议录音',
+  'meeting.audioLoading': '正在查找录音…',
+  'meeting.audioUnavailable': '未找到可播放的录音文件。',
+  'meeting.audioNeedsPermission': '这段录音保存在自定义目录，需要确认后才能播放。',
+  'meeting.audioAllowPlayback': '允许播放此录音',
+  'meeting.audioReadFailed': '无法读取录音，请检查录音文件是否可访问。',
+  'meeting.audioPlaybackFailed': '无法播放录音。文件可能已移动、损坏，或格式不受支持。',
   'meeting.enhance': '增强',
   'meeting.copyTranscript': '复制转录',
   'meeting.contextPlaceholder': '为 AI 摘要添加上下文，例如参会人、会议概览、目标等…',
@@ -198,7 +205,6 @@ export const zhCN = {
   'settings.notificationsDesc': '控制录音开始/结束时是否发送系统通知。',
   'settings.dataStorage': '数据存储位置',
   'settings.dataStorageDesc': '管理录音、数据库和模型在本机的存放位置。',
-  'settings.analytics': '使用分析',
   'settings.loadingPreferences': '正在加载偏好设置…',
   'settings.saveLocation': '保存位置',
   'settings.changeFolder': '更改目录',
@@ -214,9 +220,6 @@ export const zhCN = {
   'settings.summaryModelConfig': '摘要模型配置',
   'settings.betaFeatures': '测试功能',
   'settings.betaNote': '测试功能可能不稳定，仅供尝鲜。',
-  'settings.usageAnalytics': '使用分析',
-  'settings.yourUserId': '你的用户 ID',
-  'settings.viewPrivacyPolicy': '查看隐私政策',
 
   // ---- 模型管理 ----
   'model.ready': '就绪',
@@ -292,16 +295,6 @@ export const zhCN = {
   'recovery.transcriptCount': '{count} 条转录',
   'recovery.moreTranscripts': '还有 {count} 条转录',
 
-  // ---- 更新 ----
-  'update.available': '有可用更新',
-  'update.viewDetails': '查看详情',
-  'update.later': '稍后',
-  'update.downloadAndInstall': '下载并安装',
-  'update.installed': '更新已安装，应用即将重启…',
-  'update.failed': '更新失败',
-  'update.downloadFailed': '下载或安装更新失败',
-  'update.checkFailed': '检查更新失败',
-
   // ---- 引导 ----
   'onboarding.welcomeTitle': '欢迎使用 Meetily',
   'onboarding.welcomeDesc': '隐私优先的 AI 会议助手，录音、转录、摘要全部本地完成。',
@@ -311,7 +304,6 @@ export const zhCN = {
   'onboarding.downloadTranscriptionEngine': '下载转录引擎',
   'onboarding.downloadSummaryEngine': '下载摘要引擎',
   'onboarding.letsGo': '开始吧',
-  'onboarding.reportIssues': '在 GitHub 上反馈问题',
   'onboarding.stepOf': '第 {current} 步：{title}',
   'onboarding.waiting': '等待中…',
   'onboarding.continue': '继续',
@@ -333,10 +325,6 @@ export const zhCN = {
     '请在“系统设置 > 隐私与安全性 > 麦克风”中启用麦克风访问权限',
   'onboarding.audioCaptureAlert':
     '请在“系统设置 > 隐私与安全性 > 音频捕获”中启用音频捕获权限',
-
-  // ---- 关于 ----
-  'about.title': '关于 Meetily',
-  'about.chatWithTeam': '与 Zackriya 团队交流',
 
   // ---- 开发者 ----
   'dev.console': '开发者控制台',

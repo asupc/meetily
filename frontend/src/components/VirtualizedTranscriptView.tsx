@@ -252,7 +252,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                 {isPaused ? '录音已暂停' : '正在聆听语音…'}
                             </p>
                             <p className="text-xs mt-1 text-muted-foreground">
-                                {isPaused ? 'Click resume to continue recording'   : '说话即可看到实时转录'}
+                                {isPaused ? '点击继续以恢复录音' : '说话即可看到实时转录'}
                             </p>
                         </>
                     ) : (

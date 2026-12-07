@@ -60,12 +60,12 @@ function DownloadToastContent({
     <div className="flex items-center gap-3 w-full max-w-sm bg-background rounded-lg shadow-lg border border-border p-3 relative">
 
       {/* Icon */}
-      <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${isComplete ? 'bg-green-100' : hasError ? 'bg-red-100' : isCancelled ? 'bg-muted' : 'bg-muted'
+      <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${isComplete ? 'bg-green-100 dark:bg-green-950/60' : hasError ? 'bg-red-100 dark:bg-red-950/60' : isCancelled ? 'bg-muted' : 'bg-muted'
         }`}>
         {isComplete ? (
-          <Check className="w-4 h-4 text-green-600" />
+          <Check className="w-4 h-4 text-green-600 dark:text-green-400" />
         ) : hasError ? (
-          <X className="w-4 h-4 text-red-600" />
+          <X className="w-4 h-4 text-red-600 dark:text-red-400" />
         ) : isCancelled ? (
           <X className="w-4 h-4 text-muted-foreground" />
         ) : (
@@ -82,9 +82,9 @@ function DownloadToastContent({
         </div>
 
         {hasError ? (
-          <p className="text-xs text-red-600">{download.error || 'Download failed'}</p>
+          <p className="text-xs text-red-600 dark:text-red-400">{download.error || '下载失败'}</p>
         ) : isComplete ? (
-          <p className="text-xs text-green-600">下载完成</p>
+          <p className="text-xs text-green-600 dark:text-green-400">下载完成</p>
         ) : isCancelled ? (
           <p className="text-xs text-muted-foreground">下载已取消</p>
         ) : (

@@ -1,11 +1,10 @@
 "use client"
 
-import { useEffect, useState, useRef } from "react"
+import { useEffect, useState } from "react"
 import { Switch } from "./ui/switch"
-import { FolderOpen } from "lucide-react"
+import { Button } from "./ui/button"
+import { Bell, FolderOpen, HardDrive, Info } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
-import Analytics from "@/lib/analytics"
-import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
 
 export function PreferenceSettings() {
@@ -20,37 +19,11 @@ export function PreferenceSettings() {
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [previousNotificationsEnabled, setPreviousNotificationsEnabled] = useState<boolean | null>(null);
-  const hasTrackedViewRef = useRef(false);
 
   // Lazy load preferences on mount (only loads if not already cached)
   useEffect(() => {
     loadPreferences();
-    // Reset tracking ref on mount (every tab visit)
-    hasTrackedViewRef.current = false;
   }, [loadPreferences]);
-
-  // Track preferences viewed analytics on every tab visit (once per mount)
-  useEffect(() => {
-    if (hasTrackedViewRef.current) return;
-
-    const trackPreferencesViewed = async () => {
-      // Wait for notification settings to be available (either from cache or after loading)
-      if (notificationSettings) {
-        await Analytics.track('preferences_viewed', {
-          notifications_enabled: notificationSettings.notification_preferences.show_recording_started ? 'true' : 'false'
-        });
-        hasTrackedViewRef.current = true;
-      } else if (!isLoadingPreferences) {
-        // If not loading and no settings available, track with default value
-        await Analytics.track('preferences_viewed', {
-          notifications_enabled: 'false'
-        });
-        hasTrackedViewRef.current = true;
-      }
-    };
-
-    trackPreferencesViewed();
-  }, [notificationSettings, isLoadingPreferences]);
 
   // Update notificationsEnabled when notificationSettings are loaded from global state
   useEffect(() => {
@@ -97,11 +70,6 @@ export function PreferenceSettings() {
         await updateNotificationSettings(updatedSettings);
         setPreviousNotificationsEnabled(notificationsEnabled);
         console.log("Successfully updated notification settings to:", notificationsEnabled);
-
-        // Track notification preference change - only fires when user manually toggles
-        await Analytics.track('notification_settings_changed', {
-          notifications_enabled: notificationsEnabled.toString()
-        });
       } catch (error) {
         console.error('Failed to update notification settings:', error);
       }
@@ -123,11 +91,6 @@ export function PreferenceSettings() {
           await invoke('open_recordings_folder');
           break;
       }
-
-      // Track storage folder access
-      await Analytics.track('storage_folder_opened', {
-        folder_type: folderType
-      });
     } catch (error) {
       console.error(`Failed to open ${folderType} folder:`, error);
     }
@@ -149,80 +112,72 @@ export function PreferenceSettings() {
   return (
     <div className="space-y-6">
       {/* Notifications Section */}
-      <div className="bg-background rounded-lg border border-border p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-foreground mb-2">通知</h3>
-            <p className="text-sm text-muted-foreground">控制会议开始与结束时是否发送通知</p>
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-foreground">会议通知</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                控制会议录音开始与结束时是否弹出系统通知提醒
+              </p>
+            </div>
           </div>
-          <Switch checked={notificationsEnabledValue} onCheckedChange={setNotificationsEnabled} />
+          <div className="flex items-center gap-3 shrink-0">
+            <span className={`text-xs font-medium ${notificationsEnabledValue ? 'text-blue-600 dark:text-blue-400' : 'text-muted-foreground'}`}>
+              {notificationsEnabledValue ? '已开启' : '已关闭'}
+            </span>
+            <Switch checked={notificationsEnabledValue} onCheckedChange={setNotificationsEnabled} />
+          </div>
         </div>
       </div>
 
       {/* Data Storage Locations Section */}
-      <div className="bg-background rounded-lg border border-border p-6 shadow-sm">
-        <h3 className="text-lg font-semibold text-foreground mb-4">数据存储位置</h3>
-        <p className="text-sm text-muted-foreground mb-6">
-          View and access where Meetily stores your data
-        </p>
-
-        <div className="space-y-4">
-          {/* Database Location */}
-          {/* <div className="p-4 border rounded-lg bg-muted">
-            <div className="font-medium mb-2">数据库</div>
-            <div className="text-sm text-muted-foreground mb-3 break-all font-mono text-xs">
-              {storageLocations?.database || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('database')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-md hover:bg-accent transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div> */}
-
-          {/* Models Location */}
-          {/* <div className="p-4 border rounded-lg bg-muted">
-            <div className="font-medium mb-2">Whisper 模型</div>
-            <div className="text-sm text-muted-foreground mb-3 break-all font-mono text-xs">
-              {storageLocations?.models || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('models')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-md hover:bg-accent transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div> */}
-
-          {/* Recordings Location */}
-          <div className="p-4 border rounded-lg bg-muted">
-            <div className="font-medium mb-2">会议录音</div>
-            <div className="text-sm text-muted-foreground mb-3 break-all font-mono text-xs">
-              {storageLocations?.recordings || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('recordings')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-md hover:bg-accent transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex items-start gap-3.5 mb-5">
+          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+            <HardDrive className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-base font-semibold text-foreground">数据存储位置</h3>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              查看并快速打开 Meetily 在本机保存会议录音与数据的目录
+            </p>
           </div>
         </div>
 
-        <div className="mt-4 p-3 bg-blue-50 rounded-md">
-          <p className="text-xs text-blue-800">
-            <strong>说明：</strong> Database and models are stored together in your application data directory for unified management.
+        <div className="space-y-4">
+          {/* Recordings Location */}
+          <div className="p-4 border border-border rounded-lg bg-muted/70">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-foreground mb-1.5">会议录音目录</div>
+                <div className="text-xs text-muted-foreground break-all font-mono bg-background/70 dark:bg-background/60 border border-border/80 rounded-md px-3 py-2">
+                  {storageLocations?.recordings || '正在加载路径…'}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleOpenFolder('recordings')}
+                className="shrink-0 self-start sm:self-end"
+              >
+                <FolderOpen className="w-4 h-4" />
+                打开文件夹
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 flex items-start gap-2.5 p-3.5 bg-blue-500/10 border border-blue-500/25 rounded-lg">
+          <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+          <p className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
+            <strong>说明：</strong>数据库与本地 AI 模型统一存放在应用数据目录中，便于集中备份与管理。
           </p>
         </div>
-      </div>
-
-      {/* Analytics Section */}
-      <div className="bg-background rounded-lg border border-border p-6 shadow-sm">
-        <AnalyticsConsentSwitch />
       </div>
     </div>
   )

@@ -9,10 +9,7 @@
  */
 export const DEFAULT_WHISPER_MODEL = 'large-v3-turbo-q5_0';
 
-/**
- * Default Parakeet model for transcription when no preference is configured.
- * This is the quantized version optimized for speed.
- */
+/** Parakeet 的显式回退模型，仅用于仍支持该引擎的导入和重新转录路径。 */
 export const DEFAULT_PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
 /**

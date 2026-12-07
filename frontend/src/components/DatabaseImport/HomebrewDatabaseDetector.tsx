@@ -90,29 +90,29 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
   };
 
   return (
-    <div className="mb-4 p-4 bg-blue-50 border-2 border-blue-300 rounded-lg">
+    <div className="mb-4 p-4 bg-blue-50 dark:bg-blue-950/40 border-2 border-blue-300 dark:border-blue-800 rounded-lg">
       <div className="flex items-start gap-3">
-        <Database className="h-6 w-6 text-blue-600 mt-0.5 flex-shrink-0" />
+        <Database className="h-6 w-6 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-1">
-            <AlertCircle className="h-4 w-4 text-blue-600" />
-            <h3 className="text-sm font-semibold text-blue-900">
-              Previous Meetily Installation Detected!
+            <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-200">
+              检测到旧版 Meetily 安装数据！
             </h3>
           </div>
-          <p className="text-sm text-blue-800 mb-2">
-            We found an existing database from your previous Meetily installation (Python backend version).
+          <p className="text-sm text-blue-800 dark:text-blue-300 mb-2">
+            检测到您此前安装的 Meetily（Python 后端版本）遗留数据库。
           </p>
           <div className="bg-background/50 rounded p-2 mb-3">
-            <p className="text-xs text-blue-700 font-mono break-all">
+            <p className="text-xs text-blue-700 dark:text-blue-300 font-mono break-all">
               {detectedPath}
             </p>
-            <p className="text-xs text-blue-600 mt-1">
-              Size: {formatFileSize(dbSize)}
+            <p className="text-xs text-blue-600 dark:text-blue-400 mt-1">
+              大小：{formatFileSize(dbSize)}
             </p>
           </div>
-          <p className="text-sm text-blue-800 mb-3">
-            Would you like to import your previous meetings, transcripts, and summaries?
+          <p className="text-sm text-blue-800 dark:text-blue-300 mb-3">
+            是否要导入此前的会议记录、转录内容和摘要？
           </p>
           
           {/* Yes/No Buttons */}
@@ -130,7 +130,7 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>是的，导入</span>
+                  <span>是的，立即导入</span>
                 </>
               )}
             </button>
@@ -138,9 +138,9 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
             <button
               onClick={handleNo}
               disabled={isImporting}
-              className="flex-1 px-4 py-2 border-2 border-blue-400 text-blue-700 rounded-lg hover:bg-blue-100 disabled:bg-muted disabled:cursor-not-allowed transition-colors"
+              className="flex-1 px-4 py-2 border-2 border-blue-400 dark:border-blue-700 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950/60 disabled:bg-muted disabled:cursor-not-allowed transition-colors"
             >
-              No, Browse Manually
+              不导入，手动浏览
             </button>
           </div>
         </div>

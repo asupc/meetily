@@ -22,7 +22,6 @@ import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/constants/languages';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
-import Analytics from '@/lib/analytics';
 
 interface RetranscribeDialogProps {
   open: boolean;
@@ -92,13 +91,6 @@ export function RetranscribeDialog({
     const name = selectedModelKey.slice(colonIndex + 1);
     return availableModels.find(m => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
-  const isParakeetModel = selectedModelDetails?.provider === 'parakeet';
-
-  useEffect(() => {
-    if (isParakeetModel && selectedLang !== 'auto') {
-      setSelectedLang('auto');
-    }
-  }, [isParakeetModel, selectedLang]);
 
   // Reset state only when dialog transitions from closed to open
   // This prevents re-initialization when config changes while dialog is already open
@@ -144,14 +136,8 @@ export function RetranscribeDialog({
       // Completion event
       const unlistenComplete = await listen<RetranscriptionResult>(
         'retranscription-complete',
-        async (event) => {
+        (event) => {
           if (event.payload.meeting_id === meetingId) {
-            await Analytics.track('enhance_transcript_completed', {
-              success: 'true',
-              duration_seconds: event.payload.duration_seconds.toString(),
-              segments_count: event.payload.segments_count.toString()
-            });
-
             setIsProcessing(false);
             toast.success(
               `Retranscription complete! ${event.payload.segments_count} segments created.`
@@ -171,10 +157,8 @@ export function RetranscribeDialog({
       // Error event
       const unlistenError = await listen<RetranscriptionError>(
         'retranscription-error',
-        async (event) => {
+        (event) => {
           if (event.payload.meeting_id === meetingId) {
-            await Analytics.trackError('enhance_transcript_failed', event.payload.error);
-
             setIsProcessing(false);
             setError(event.payload.error);
           }
@@ -198,7 +182,7 @@ export function RetranscribeDialog({
 
   const handleStartRetranscription = async () => {
     if (!meetingFolderPath) {
-      setError('Meeting folder path not available');
+      setError('未找到会议录音文件夹路径');
       return;
     }
 
@@ -207,12 +191,7 @@ export function RetranscribeDialog({
     setProgress(null);
 
     try {
-      const languageToSend = isParakeetModel ? null : selectedLang === 'auto' ? null : selectedLang;
-      await Analytics.track('enhance_transcript_started', {
-        language: isParakeetModel ? 'auto' : (selectedLang === 'auto' ? 'auto' : selectedLang),
-        model_provider: selectedModelDetails?.provider || '',
-        model_name: selectedModelDetails?.name || ''
-      });
+      const languageToSend = selectedLang === 'auto' ? null : selectedLang;
 
       await invoke('start_retranscription_command', {
         meetingId,
@@ -225,8 +204,6 @@ export function RetranscribeDialog({
       setIsProcessing(false);
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
       setError(errorMsg);
-
-      await Analytics.trackError('enhance_transcript_failed', errorMsg);
     }
   };
 
@@ -275,18 +252,18 @@ export function RetranscribeDialog({
           <DialogTitle className="flex items-center gap-2">
             {isProcessing ? (
               <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                Retranscribing...
+                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+                正在重新转录…
               </>
             ) : error ? (
               <>
-                <AlertCircle className="h-5 w-5 text-red-600" />
-                Retranscription Failed
+                <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
+                重新转录失败
               </>
             ) : (
               <>
-                <RefreshCw className="h-5 w-5 text-blue-600" />
-                Retranscribe Meeting
+                <RefreshCw className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                重新转录会议
               </>
             )}
           </DialogTitle>
@@ -294,46 +271,34 @@ export function RetranscribeDialog({
             {isProcessing
               ? progress?.message || '正在处理音频…'
               : error
-                ? '重新转写时发生错误'
-                : 'Re-process the audio with different language settings'}
+                ? '重新转录时发生错误'
+                : '使用不同的语言或模型重新处理音频'}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
           {!isProcessing && !error && (
-            !isParakeetModel ? (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">语言</span>
-                </div>
-                <Select value={selectedLang} onValueChange={setSelectedLang}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="选择语言" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {LANGUAGES.map((lang) => (
-                      <SelectItem key={lang.code} value={lang.code}>
-                        {lang.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  选择具体语言可提升准确率，也可以使用自动检测。
-                </p>
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-muted-foreground" />
+                <span className="text-sm font-medium">语言</span>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">语言</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Parakeet 不支持手动选择语言，只能自动检测，且不支持中文。中文转写请使用 Whisper。
-                </p>
-              </div>
-            )
+              <Select value={selectedLang} onValueChange={setSelectedLang}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="选择语言" />
+                </SelectTrigger>
+                <SelectContent className="max-h-60">
+                  {LANGUAGES.map((lang) => (
+                    <SelectItem key={lang.code} value={lang.code}>
+                      {lang.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                选择具体语言可提升准确率，也可以使用自动检测。
+              </p>
+            </div>
           )}
 
           {!isProcessing && !error && availableModels.length > 0 && (
@@ -344,7 +309,7 @@ export function RetranscribeDialog({
               </div>
               <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder={loadingModels ? "Loading models..." : "Select model"} />
+                  <SelectValue placeholder={loadingModels ? "正在加载模型…" : "选择模型"} />
                 </SelectTrigger>
                 <SelectContent>
                   {availableModels.map((model) => (
@@ -355,9 +320,15 @@ export function RetranscribeDialog({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                Choose a transcription model
+                选择用于重新转录的语音模型
               </p>
             </div>
+          )}
+
+          {!isProcessing && !error && !loadingModels && availableModels.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              暂无已下载的 Whisper 模型，请先在“设置 → 转录”中下载。
+            </p>
           )}
 
           {isProcessing && progress && (
@@ -381,8 +352,8 @@ export function RetranscribeDialog({
           )}
 
           {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-              <p className="text-sm text-red-800">{error}</p>
+            <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg p-3">
+              <p className="text-sm text-red-800 dark:text-red-300">{error}</p>
             </div>
           )}
         </div>
@@ -391,28 +362,28 @@ export function RetranscribeDialog({
           {!isProcessing && !error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
+                取消
               </Button>
               <Button
                 onClick={handleStartRetranscription}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!meetingFolderPath}
+                disabled={!meetingFolderPath || loadingModels || !selectedModelDetails}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
-                Start Retranscription
+                开始重新转录
               </Button>
             </>
           )}
           {isProcessing && (
             <Button variant="outline" onClick={handleCancel}>
               <X className="h-4 w-4 mr-2" />
-              Cancel
+              取消
             </Button>
           )}
           {error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Close
+                关闭
               </Button>
               <Button
                 onClick={() => {
@@ -421,7 +392,7 @@ export function RetranscribeDialog({
                 }}
                 variant="outline"
               >
-                Try Again
+                重试
               </Button>
             </>
           )}

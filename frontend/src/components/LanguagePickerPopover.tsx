@@ -81,7 +81,7 @@ export function LanguagePickerPopover({
   return (
     <div
       ref={containerRef}
-      className="w-72 rounded-lg bg-background border border-border shadow-lg overflow-hidden"
+      className="w-72 rounded-xl bg-popover border border-border shadow-xl ring-1 ring-black/5 dark:ring-white/10 overflow-hidden"
       role="dialog"
       aria-label="选择摘要语言"
     >
@@ -101,7 +101,7 @@ export function LanguagePickerPopover({
         {showRecents && (
           <>
             <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Recently Used
+              最近使用
             </div>
             {recentsResolved.map((opt) => (
               <button
@@ -109,15 +109,15 @@ export function LanguagePickerPopover({
                 type="button"
                 aria-pressed={value === opt.code}
                 onClick={() => onChange(opt.code)}
-                className={`flex w-full items-center justify-between px-3 py-1.5 text-sm hover:bg-muted text-left ${
-                  value === opt.code ? "text-blue-600 font-medium" : "text-foreground"
+                className={`flex w-full items-center justify-between px-3 py-1.5 text-sm hover:bg-accent transition-colors text-left ${
+                  value === opt.code ? "text-blue-600 dark:text-blue-400 font-medium" : "text-foreground"
                 }`}
               >
                 <span>
                   {opt.label}{" "}
                   <span className="text-xs text-muted-foreground">({opt.code})</span>
                 </span>
-                {value === opt.code && <span className="text-blue-600" aria-hidden="true">✓</span>}
+                {value === opt.code && <span className="text-blue-600 dark:text-blue-400" aria-hidden="true">✓</span>}
               </button>
             ))}
             <div className="my-1 h-px bg-muted" />
@@ -129,8 +129,8 @@ export function LanguagePickerPopover({
             type="button"
             aria-pressed={value === null}
             onClick={() => onChange(null)}
-            className={`flex w-full items-center justify-between px-3 py-1.5 text-sm hover:bg-muted text-left ${
-              value === null ? "text-blue-600 font-medium" : "text-foreground"
+            className={`flex w-full items-center justify-between px-3 py-1.5 text-sm hover:bg-accent transition-colors text-left ${
+              value === null ? "text-blue-600 dark:text-blue-400 font-medium" : "text-foreground"
             }`}
           >
             <span className="flex flex-col">
@@ -139,7 +139,7 @@ export function LanguagePickerPopover({
                 <span className="text-xs font-normal text-muted-foreground">{autoSubtitle}</span>
               )}
             </span>
-            {value === null && <span className="text-blue-600" aria-hidden="true">✓</span>}
+            {value === null && <span className="text-blue-600 dark:text-blue-400" aria-hidden="true">✓</span>}
           </button>
         )}
 
@@ -155,15 +155,15 @@ export function LanguagePickerPopover({
             type="button"
             aria-pressed={value === opt.code}
             onClick={() => onChange(opt.code)}
-            className={`flex w-full items-center justify-between px-3 py-1.5 text-sm hover:bg-muted text-left ${
-              value === opt.code ? "text-blue-600 font-medium" : "text-foreground"
+            className={`flex w-full items-center justify-between px-3 py-1.5 text-sm hover:bg-accent transition-colors text-left ${
+              value === opt.code ? "text-blue-600 dark:text-blue-400 font-medium" : "text-foreground"
             }`}
           >
             <span>
               {opt.label}{" "}
               <span className="text-xs text-muted-foreground">({opt.code})</span>
             </span>
-            {value === opt.code && <span className="text-blue-600" aria-hidden="true">✓</span>}
+            {value === opt.code && <span className="text-blue-600 dark:text-blue-400" aria-hidden="true">✓</span>}
           </button>
         ))}
 

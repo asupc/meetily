@@ -450,7 +450,7 @@ export function ModelSettingsModal({
       // Successfully fetched models, Ollama is installed
       setOllamaNotInstalled(false);
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to load Ollama models';
+      const errorMsg = err instanceof Error ? err.message : '加载 Ollama 模型失败';
       setError(errorMsg);
 
       // Check if error indicates Ollama is not installed
@@ -505,7 +505,7 @@ export function ModelSettingsModal({
     } catch (err) {
       console.error('Error loading OpenRouter models:', err);
       setOpenRouterError(
-        err instanceof Error ? err.message : 'Failed to load OpenRouter models'
+        err instanceof Error ? err.message : '加载 OpenRouter 模型失败'
       );
     } finally {
       setIsLoadingOpenRouter(false);
@@ -691,7 +691,7 @@ export function ModelSettingsModal({
         apiKey: customOpenAIApiKey.trim() || null,
         model: customOpenAIModel.trim(),
       });
-      toast.success(result.message || 'Connection successful!');
+      toast.success(result.message || '连接测试成功！');
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
       toast.error(errorMsg);
@@ -735,7 +735,7 @@ export function ModelSettingsModal({
       // Note: Model is NOT auto-selected - user must explicitly choose it
       // This respects the database as the single source of truth
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to download model';
+      const errorMsg = err instanceof Error ? err.message : '下载模型失败';
       console.error('Error downloading model:', err);
 
       // Check if Ollama is not installed and show appropriate error
@@ -744,7 +744,7 @@ export function ModelSettingsModal({
           description: '请先下载并安装 Ollama，再下载模型。',
           duration: 7000,
           action: {
-            label: 'Download',
+            label: '下载',
             onClick: openOllamaDownload
           }
         });
@@ -767,7 +767,7 @@ export function ModelSettingsModal({
       toast.success(`模型 ${modelName} 已删除`);
       await fetchOllamaModels(true); // Refresh list
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to delete model';
+      const errorMsg = err instanceof Error ? err.message : '删除模型失败';
       toast.error(errorMsg);
       console.error('Error deleting model:', err);
     }
@@ -811,15 +811,11 @@ export function ModelSettingsModal({
   });
 
   return (
-    <div>
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-semibold">模型设置</h3>
-      </div>
-
-      <div className="space-y-4">
+    <div className="space-y-5">
+      <div className="space-y-5">
         <div>
-          <Label>摘要模型</Label>
-          <div className="flex space-x-2 mt-1">
+          <Label className="block text-sm font-medium text-foreground mb-2">服务商与模型</Label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
             <Select
               value={modelConfig.provider}
               onValueChange={(value) => {
@@ -900,15 +896,15 @@ export function ModelSettingsModal({
                     variant="outline"
                     role="combobox"
                     aria-expanded={modelComboboxOpen}
-                    className="flex-1 max-w-[200px] justify-between font-normal"
+                    className="h-10 w-full justify-between font-normal bg-background dark:bg-muted/85"
                   >
                     <span className="truncate">
-                      {modelConfig.model || "Select model..."}
+                      {modelConfig.model || "选择模型…"}
                     </span>
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent className="w-[250px] p-0" align="start">
+                <PopoverContent className="w-[280px] p-0" align="start">
                   <Command>
                     <CommandInput placeholder="搜索模型…" />
                     <CommandList className="max-h-[300px]">
@@ -918,7 +914,7 @@ export function ModelSettingsModal({
                        (modelConfig.provider === 'groq' && isLoadingGroq) ? (
                         <div className="py-6 text-center text-sm text-muted-foreground">
                           <RefreshCw className="mx-auto h-4 w-4 animate-spin mb-2" />
-                          Loading models...
+                          正在加载模型列表…
                         </div>
                       ) : (
                         <>
@@ -935,7 +931,7 @@ export function ModelSettingsModal({
                               >
                                 <Check
                                   className={cn(
-                                    "mr-2 h-4 w-4",
+                                    "mr-2 h-4 w-4 text-blue-600 dark:text-blue-400",
                                     modelConfig.model === model ? "opacity-100" : "opacity-0"
                                   )}
                                 />
@@ -966,7 +962,7 @@ export function ModelSettingsModal({
                 className="mt-1"
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Base URL of the OpenAI-compatible API
+                OpenAI 兼容接口的基础地址（Base URL）
               </p>
             </div>
 
@@ -980,7 +976,7 @@ export function ModelSettingsModal({
                 className="mt-1"
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Model identifier to use for requests
+                发送请求时使用的模型标识名称
               </p>
             </div>
 
@@ -1067,12 +1063,12 @@ export function ModelSettingsModal({
               {isTestingConnection ? (
                 <>
                   <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                  Testing Connection...
+                  正在测试连接…
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="mr-2 h-4 w-4" />
-                  Test Connection
+                  测试连接
                 </>
               )}
             </Button>
@@ -1140,7 +1136,7 @@ export function ModelSettingsModal({
             {!isEndpointSectionCollapsed && (
               <>
                 <p className="text-sm text-muted-foreground mt-1 mb-2">
-                  Leave empty or enter a custom endpoint (e.g., http://x.yy.zz:11434)
+                  留空则使用默认地址，或输入自定义端点（例如 http://x.yy.zz:11434）
                 </p>
                 <div className="flex gap-2 mt-1">
                   <div className="relative flex-1">
@@ -1179,20 +1175,20 @@ export function ModelSettingsModal({
                     {isLoadingOllama ? (
                       <>
                         <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                        Fetching...
+                        获取中…
                       </>
                     ) : (
                       <>
                         <RefreshCw className="mr-2 h-4 w-4" />
-                        Fetch Models
+                        获取模型
                       </>
                     )}
                   </Button>
                 </div>
                 {ollamaEndpointChanged && !error && (
-                  <Alert className="mt-3 border-yellow-500 bg-yellow-50">
-                    <AlertDescription className="text-yellow-800">
-                      Endpoint changed. Please click "Fetch Models" to load models from the new endpoint before saving.
+                  <Alert className="mt-3 border-yellow-500 bg-yellow-50 dark:bg-yellow-950/40">
+                    <AlertDescription className="text-yellow-800 dark:text-yellow-300">
+                      端点地址已变更，保存前请先点击「获取模型」以加载新端点的模型列表。
                     </AlertDescription>
                   </Alert>
                 )}
@@ -1227,16 +1223,16 @@ export function ModelSettingsModal({
             {isLoadingOllama ? (
               <div className="text-center py-8 text-muted-foreground">
                 <RefreshCw className="mx-auto h-8 w-8 animate-spin mb-2" />
-                Loading models...
+                正在加载模型…
               </div>
             ) : models.length === 0 ? (
               <div className="space-y-3">
                 {ollamaNotInstalled ? (
                   /* Show Ollama download link when not installed */
                   <div className="space-y-4">
-                    <Alert className="border-orange-500 bg-orange-50">
-                      <AlertDescription className="text-orange-800">
-                        Ollama is not installed or not running. Please download and install Ollama to use local models.
+                    <Alert className="border-orange-500 bg-orange-50 dark:bg-orange-950/40">
+                      <AlertDescription className="text-orange-800 dark:text-orange-300">
+                        未检测到 Ollama 或服务未运行，请先下载并安装 Ollama 以使用本地模型。
                       </AlertDescription>
                     </Alert>
                     <Button
@@ -1246,10 +1242,10 @@ export function ModelSettingsModal({
                       className="w-full bg-blue-600 hover:bg-blue-700"
                     >
                       <ExternalLink className="mr-2 h-4 w-4" />
-                      Download Ollama
+                      下载 Ollama
                     </Button>
                     <div className="text-sm text-muted-foreground text-center">
-                      After installing Ollama, restart this application and click "Fetch Models" to continue.
+                      安装并启动 Ollama 后，请重启本应用并点击「获取模型」继续。
                     </div>
                   </div>
                 ) : (
@@ -1258,8 +1254,8 @@ export function ModelSettingsModal({
                     <Alert className="mb-4">
                       <AlertDescription>
                         {ollamaEndpointChanged
-                          ? 'Endpoint changed. Click "Fetch Models" to load models from the new endpoint.'
-                          : 'No models found. Download a recommended model or click "Fetch Models" to load available Ollama models.'}
+                          ? '端点地址已变更，请点击「获取模型」以加载新端点的模型列表。'
+                          : '未找到可用模型，请下载推荐模型或点击「获取模型」加载本地 Ollama 模型。'}
                       </AlertDescription>
                     </Alert>
                     {!ollamaEndpointChanged && (
@@ -1274,12 +1270,12 @@ export function ModelSettingsModal({
                           {isDownloading('gemma3:1b') ? (
                             <>
                               <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                              Downloading gemma3:1b...
+                              正在下载 gemma3:1b…
                             </>
                           ) : (
                             <>
                               <Download className="mr-2 h-4 w-4" />
-                              Download gemma3:1b (Recommended, ~800MB)
+                              下载 gemma3:1b（推荐，约 800MB）
                             </>
                           )}
                         </Button>
@@ -1288,8 +1284,8 @@ export function ModelSettingsModal({
                         {isDownloading('gemma3:1b') && getProgress('gemma3:1b') !== undefined && (
                           <div className="bg-background rounded-md border p-3">
                             <div className="flex items-center justify-between mb-2">
-                              <span className="text-sm font-medium text-blue-600">正在下载 gemma3:1b</span>
-                              <span className="text-sm font-semibold text-blue-600">
+                              <span className="text-sm font-medium text-blue-600 dark:text-blue-400">正在下载 gemma3:1b</span>
+                              <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
                                 {Math.round(getProgress('gemma3:1b')!)}%
                               </span>
                             </div>
@@ -1311,23 +1307,24 @@ export function ModelSettingsModal({
                 {filteredModels.length === 0 ? (
                   <Alert>
                     <AlertDescription>
-                      No models found matching "{searchQuery}". Try a different search term.
+                      未找到匹配「{searchQuery}」的模型，请尝试其他搜索关键词。
                     </AlertDescription>
                   </Alert>
                 ) : (
-                  <div className="grid gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {filteredModels.map((model) => {
                       const progress = getProgress(model.name);
                       const modelIsDownloading = isDownloading(model.name);
+                      const isSelected = modelConfig.model === model.name;
 
                       return (
                         <div
                           key={model.id}
                           className={cn(
-                            'bg-card p-2 m-0 rounded-md border transition-colors',
-                            modelConfig.model === model.name
-                              ? 'ring-1 ring-blue-500 border-blue-500 background-blue-100'
-                              : 'hover:bg-muted/50',
+                            'p-3.5 rounded-lg border transition-all',
+                            isSelected
+                              ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm'
+                              : 'bg-muted/50 border-border hover:border-foreground/30 hover:bg-accent/40',
                             !modelIsDownloading && 'cursor-pointer'
                           )}
                           onClick={() => {
@@ -1336,20 +1333,21 @@ export function ModelSettingsModal({
                             }
                           }}
                         >
-                          <div>
-                            <b className="font-bold">{model.name}&nbsp;</b>
-                            <span className="text-muted-foreground">大小 </span>
-                            <span className="font-mono font-bold text-sm">{model.size}</span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-sm text-foreground truncate">{model.name}</span>
+                            <span className="px-2 py-0.5 rounded bg-secondary border border-border font-mono text-xs text-muted-foreground shrink-0">
+                              {model.size}
+                            </span>
                           </div>
 
                           {/* Progress bar for downloading models */}
                           {modelIsDownloading && progress !== undefined && (
                             <div className="mt-3 pt-3 border-t border-border">
                               <div className="flex items-center justify-between mb-2">
-                                <span className="text-sm font-medium text-blue-600">正在下载…</span>
-                                <span className="text-sm font-semibold text-blue-600">{Math.round(progress)}%</span>
+                                <span className="text-sm font-medium text-blue-600 dark:text-blue-400">正在下载…</span>
+                                <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">{Math.round(progress)}%</span>
                               </div>
-                              <div className="w-full h-2 bg-border rounded-full overflow-hidden">
+                              <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
                                 <div
                                   className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full transition-all duration-300"
                                   style={{ width: `${progress}%` }}
@@ -1400,16 +1398,18 @@ export function ModelSettingsModal({
         </div>
       </div> */}
 
-      <div className="mt-6 flex justify-end">
+      <div className="pt-4 border-t border-border flex justify-end">
         <Button
           className={cn(
-            'px-4 text-sm font-medium text-white rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500',
-            isDoneDisabled ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
+            'px-5 text-sm font-medium text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500',
+            isDoneDisabled
+              ? 'bg-secondary text-muted-foreground border border-border cursor-not-allowed hover:bg-secondary'
+              : 'bg-blue-600 hover:bg-blue-700 shadow-sm'
           )}
           onClick={handleSave}
           disabled={isDoneDisabled}
         >
-          Save
+          保存配置
         </Button>
       </div>
     </div>

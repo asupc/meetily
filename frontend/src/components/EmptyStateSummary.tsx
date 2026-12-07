@@ -39,7 +39,7 @@ export function EmptyStateSummary({
       </p>
 
       {error && (
-        <p role="alert" className="mb-4 max-w-md rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="mb-4 max-w-md rounded-md bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-700 dark:text-red-300">
           {error}
         </p>
       )}
@@ -54,7 +54,7 @@ export function EmptyStateSummary({
                 className="gap-2"
               >
                 <Sparkles className="w-4 h-4" />
-                {isGenerating ? 'Generating...' : error ? '重试摘要' : '生成摘要'}
+                {isGenerating ? '正在生成…' : error ? '重试摘要' : '生成摘要'}
               </Button>
             </div>
           </TooltipTrigger>
@@ -67,8 +67,8 @@ export function EmptyStateSummary({
       </TooltipProvider>
 
       {!hasModel && (
-        <p className="text-xs text-amber-600 mt-3">
-          Please select a model in Settings first
+        <p className="text-xs text-amber-600 dark:text-amber-400 mt-3">
+          请先在「设置」中选择摘要模型
         </p>
       )}
     </motion.div>

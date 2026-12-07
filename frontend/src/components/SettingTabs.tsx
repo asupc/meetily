@@ -2,7 +2,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ModelConfig, ModelSettingsModal } from "./ModelSettingsModal"
 import { TranscriptModelProps, TranscriptSettings } from "./TranscriptSettings"
 import { RecordingSettings, RecordingPreferences } from "./RecordingSettings"
-import { About } from "./About";
 
 interface SettingTabsProps {
     modelConfig: ModelConfig;
@@ -36,7 +35,6 @@ export function SettingTabs({
     <TabsTrigger value="transcriptSettings">转录</TabsTrigger>
     <TabsTrigger value="modelSettings">AI 摘要</TabsTrigger>
     <TabsTrigger value="recordingSettings">偏好设置</TabsTrigger>
-    <TabsTrigger value="about">关于</TabsTrigger>
   </TabsList>
   <TabsContent value="modelSettings">
     <ModelSettingsModal
@@ -55,9 +53,6 @@ onSave={onSave}
   </TabsContent>
   <TabsContent value="recordingSettings">
     <RecordingSettings />
-  </TabsContent>
-  <TabsContent value="about">
-    <About />
   </TabsContent>
 </Tabs>
     )

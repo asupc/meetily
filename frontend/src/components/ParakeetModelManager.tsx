@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { Check, Download, HardDrive, RotateCcw, Trash2 } from 'lucide-react';
 import {
   ModelStatus,
   ParakeetAPI,
@@ -235,7 +236,7 @@ export function ParakeetModelManager({
             ? failedRegistration.reason.message
             : typeof failedRegistration.reason === 'string'
               ? failedRegistration.reason
-              : 'Failed to listen for Parakeet model updates';
+              : '监听 Parakeet 模型状态更新失败';
           setError(message);
           setLoading(false);
         }
@@ -380,8 +381,8 @@ export function ParakeetModelManager({
     return (
       <div className={`space-y-3 ${className}`}>
         <div className="animate-pulse space-y-3">
-          <div className="h-20 bg-muted rounded-lg"></div>
-          <div className="h-20 bg-muted rounded-lg"></div>
+          <div className="h-24 bg-card border border-border rounded-xl"></div>
+          <div className="h-24 bg-card border border-border rounded-xl"></div>
         </div>
       </div>
     );
@@ -389,9 +390,9 @@ export function ParakeetModelManager({
 
   if (error) {
     return (
-      <div className={`bg-red-50 border border-red-200 rounded-lg p-4 ${className}`}>
-        <p className="text-sm text-red-800">加载模型失败</p>
-        <p className="text-xs text-red-600 mt-1">{error}</p>
+      <div className={`bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl p-4 ${className}`}>
+        <p className="text-sm font-medium text-red-800 dark:text-red-300">加载模型失败</p>
+        <p className="text-xs text-red-600 dark:text-red-400 mt-1">{error}</p>
       </div>
     );
   }
@@ -402,9 +403,24 @@ export function ParakeetModelManager({
   const otherModels = models.filter(m =>
     m.name !== 'parakeet-tdt-0.6b-v3-int8'
   );
+  const availableCount = models.filter(m => m.status === 'Available').length;
 
   return (
-    <div className={`space-y-3 ${className}`}>
+    <div className={`space-y-4 ${className}`}>
+      {/* Section Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div>
+          <h4 className="text-sm font-semibold text-foreground">Parakeet 模型列表</h4>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            实时低延迟推理引擎，下载后点击已就绪模型即可切换
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-card border border-border text-muted-foreground">
+          <span className="w-1.5 h-1.5 rounded-full bg-green-500"></span>
+          已下载 {availableCount} / {models.length} 个模型
+        </span>
+      </div>
+
       {/* Recommended Model */}
       {recommendedModel && (
         <ModelCard
@@ -453,9 +469,9 @@ export function ParakeetModelManager({
         <motion.div
           initial={{ opacity: 0, y: -5 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-xs text-muted-foreground text-center pt-2"
+          className="text-xs text-muted-foreground text-center pt-1"
         >
-          Using {getModelDisplayName(selectedModel)} for transcription
+          当前使用 <span className="font-medium text-foreground">{getModelDisplayName(selectedModel)}</span> 进行本地转录
         </motion.div>
       )}
     </div>
@@ -510,14 +526,13 @@ function ModelCard({
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       className={`
-        relative rounded-lg border-2 transition-all cursor-pointer
+        relative rounded-xl border transition-all
         ${isSelected && isAvailable
-          ? 'border-blue-500 bg-blue-50'
+          ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm cursor-pointer'
           : isAvailable
-            ? 'border-border hover:border-foreground/30 bg-background'
-            : 'border-border bg-muted'
+            ? 'border-border bg-card hover:border-blue-500/50 hover:bg-accent/40 shadow-sm cursor-pointer'
+            : 'border-border bg-card hover:border-foreground/30 shadow-sm cursor-default'
         }
-        ${isAvailable ? '' : 'cursor-default'}
       `}
       onClick={() => {
         if (isAvailable) onSelect();
@@ -525,58 +540,79 @@ function ModelCard({
     >
       {/* Recommended Badge */}
       {isRecommended && (
-        <div className="absolute -top-2 -right-2 bg-blue-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
-          Recommended
+        <div className="absolute -top-2.5 right-4 bg-blue-600 text-white text-xs px-2.5 py-0.5 rounded-full font-medium shadow-sm">
+          推荐
         </div>
       )}
 
       <div className="p-4">
-        <div className="flex items-start justify-between mb-3">
-          <div className="flex-1">
-            {/* Model Name */}
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-2xl">{icon}</span>
-              <h3 className="font-semibold text-foreground">{displayName}</h3>
-              {isSelected && isAvailable && (
-                <motion.span
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  className="bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium flex items-center gap-1"
-                >
-                  ✓
-                </motion.span>
-              )}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+            <div
+              className={`w-10 h-10 rounded-lg border flex items-center justify-center text-xl shrink-0 mt-0.5 ${
+                isSelected && isAvailable
+                  ? 'bg-blue-500/15 border-blue-500/30'
+                  : 'bg-secondary/80 border-border'
+              }`}
+            >
+              <span>{icon}</span>
             </div>
 
-            {/* Tagline */}
-            <p className="text-sm text-muted-foreground ml-9">{tagline}</p>
+            <div className="min-w-0 flex-1">
+              {/* Model Name */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-semibold text-foreground leading-snug">{displayName}</h3>
+                {isSelected && isAvailable && (
+                  <motion.span
+                    initial={{ scale: 0.9, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    className="inline-flex items-center gap-1 bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium"
+                  >
+                    <Check className="w-3 h-3" />
+                    当前使用
+                  </motion.span>
+                )}
+              </div>
+
+              {/* Tagline */}
+              <p className="text-sm text-muted-foreground mt-1">{tagline}</p>
+
+              {/* Size Pill */}
+              {model.size_mb > 0 && (
+                <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+                    <HardDrive className="w-3.5 h-3.5 text-foreground/70" />
+                    <span className="font-medium text-foreground/90">{formatFileSize(model.size_mb)}</span>
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Status/Action */}
-          <div className="ml-4 flex items-center gap-2">
+          <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-2">
             {isAvailable && !isCancelling && (
               <>
-                <div className="flex items-center gap-1.5 text-green-600">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-xs font-medium">就绪</span>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
+                  <span className="text-xs font-medium">已就绪</span>
                 </div>
                 <AnimatePresence>
-                  {isHovered && (
+                  {(isHovered || !isSelected) && (
                     <motion.button
-                      initial={{ opacity: 0, scale: 0.8 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.8 }}
+                      type="button"
+                      initial={{ opacity: 0.5, scale: 0.95 }}
+                      animate={{ opacity: isHovered ? 1 : 0.65, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
                       transition={{ duration: 0.15 }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onDelete();
                       }}
-                      className="text-muted-foreground hover:text-red-600 transition-colors p-1"
+                      className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-colors"
                       title="删除模型以释放空间"
                     >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
+                      <Trash2 className="w-4 h-4" />
                     </motion.button>
                   )}
                 </AnimatePresence>
@@ -585,47 +621,55 @@ function ModelCard({
 
             {isMissing && !isCancelling && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDownload();
                 }}
-                className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
+                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
-                Download
+                <Download className="w-4 h-4" />
+                <span>下载</span>
               </button>
             )}
 
             {downloadProgress === null && isError && !isCancelling && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDownload();
                 }}
-                className="bg-red-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-red-700 transition-colors"
+                className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
-                Retry
+                <RotateCcw className="w-4 h-4" />
+                <span>重试</span>
               </button>
             )}
 
             {isCorrupted && !isCancelling && (
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onDelete();
                   }}
-                  className="bg-orange-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-orange-700 transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
                 >
-                  Delete
+                  <Trash2 className="w-4 h-4" />
+                  <span>删除</span>
                 </button>
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onDownload();
                   }}
-                  className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
                 >
-                  Re-download
+                  <Download className="w-4 h-4" />
+                  <span>重新下载</span>
                 </button>
               </div>
             )}
@@ -638,37 +682,38 @@ function ModelCard({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="mt-3 pt-3 border-t border-border"
+            className="mt-4 pt-3.5 border-t border-border"
           >
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-blue-600">
-                  {isCancelling ? 'Cancelling…' : 'Downloading...'}
+                <span className="text-sm font-medium text-blue-600 dark:text-blue-400">
+                  {isCancelling ? '正在取消…' : '正在下载…'}
                 </span>
                 {!isCancelling && (
-                  <span className="text-sm font-semibold text-blue-600">
+                  <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
                     {Math.round(displayedProgress)}%
                   </span>
                 )}
               </div>
               {isCancelling ? (
                 <span className="text-xs text-muted-foreground font-medium px-2 py-1">
-                  Cancellation requested
+                  已请求取消
                 </span>
               ) : (
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onCancel();
                   }}
-                  className="text-xs text-muted-foreground hover:text-red-600 font-medium transition-colors px-2 py-1 rounded hover:bg-red-50"
+                  className="text-xs text-muted-foreground hover:text-red-600 dark:hover:text-red-400 font-medium transition-colors px-2.5 py-1 rounded-md border border-border hover:border-red-500/30 hover:bg-red-500/10"
                   title="取消下载"
                 >
-                  Cancel
+                  取消下载
                 </button>
               )}
             </div>
-            <div className="w-full h-2 bg-border rounded-full overflow-hidden">
+            <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
               <motion.div
                 className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full"
                 initial={{ width: 0 }}
@@ -676,13 +721,13 @@ function ModelCard({
                 transition={{ duration: 0.3, ease: 'easeOut' }}
               />
             </div>
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className="text-xs text-muted-foreground mt-1.5">
               {model.size_mb ? (
                 <>
                   {formatFileSize(model.size_mb * displayedProgress / 100)} / {formatFileSize(model.size_mb)}
                 </>
               ) : (
-                'Downloading...'
+                '正在下载…'
               )}
             </p>
           </motion.div>

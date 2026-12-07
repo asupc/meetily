@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { Check, Download, HardDrive, RotateCcw, Target, Trash2, Zap } from 'lucide-react';
 import {
   ModelInfo,
   ModelStatus,
@@ -41,6 +42,7 @@ export function ModelManager({
   // Refs for stable callbacks
   const onModelSelectRef = useRef(onModelSelect);
   const autoSaveRef = useRef(autoSave);
+  const downloadModelRef = useRef<(modelName: string) => Promise<void>>(async () => {});
 
   // Progress throttle map to prevent rapid updates
   const progressThrottleRef = useRef<Map<string, { progress: number; timestamp: number }>>(new Map());
@@ -120,7 +122,7 @@ export function ModelManager({
           progressThrottleRef.current.delete(modelName);
           toast.info(
             model.status === 'Available'
-              ? `${getDisplayName(modelName)} download completed before cancellation`
+              ? `${getDisplayName(modelName)} 已在取消前完成下载`
               : `${getDisplayName(modelName)} download cancelled`,
             { duration: 3000 }
           );
@@ -163,6 +165,8 @@ export function ModelManager({
                 newSet.delete(model.name);
                 return newSet;
               });
+              return model;
+            } else if (typeof model.status === 'object' && 'Downloading' in model.status) {
               return model;
             } else {
               return { ...model, status: { Downloading: { progress: 0 } } as ModelStatus };
@@ -298,7 +302,9 @@ export function ModelManager({
             duration: 6000,
             action: {
               label: '重试',
-              onClick: () => downloadModel(modelName)
+              onClick: () => {
+                void downloadModelRef.current(modelName);
+              }
             }
           });
         }
@@ -399,6 +405,8 @@ export function ModelManager({
     }
   };
 
+  downloadModelRef.current = downloadModel;
+
   const selectModel = async (modelName: string) => {
     setHasUserSelection(true);
 
@@ -465,9 +473,9 @@ export function ModelManager({
     return (
       <div className={`space-y-3 ${className}`}>
         <div className="animate-pulse space-y-3">
-          <div className="h-20 bg-muted rounded-lg"></div>
-          <div className="h-20 bg-muted rounded-lg"></div>
-          <div className="h-20 bg-muted rounded-lg"></div>
+          <div className="h-24 bg-card border border-border rounded-xl"></div>
+          <div className="h-24 bg-card border border-border rounded-xl"></div>
+          <div className="h-24 bg-card border border-border rounded-xl"></div>
         </div>
       </div>
     );
@@ -475,9 +483,9 @@ export function ModelManager({
 
   if (error) {
     return (
-      <div className={`bg-red-50 border border-red-200 rounded-lg p-4 ${className}`}>
-        <p className="text-sm text-red-800">加载模型失败</p>
-        <p className="text-xs text-red-600 mt-1">{error}</p>
+      <div className={`bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl p-4 ${className}`}>
+        <p className="text-sm font-medium text-red-800 dark:text-red-300">加载模型失败</p>
+        <p className="text-xs text-red-600 dark:text-red-400 mt-1">{error}</p>
       </div>
     );
   }
@@ -486,9 +494,24 @@ export function ModelManager({
   const basicModels = models.filter(m => basicModelNames.includes(m.name))
     .sort((a, b) => basicModelNames.indexOf(a.name) - basicModelNames.indexOf(b.name));
   const advancedModels = models.filter(m => !basicModelNames.includes(m.name));
+  const availableCount = models.filter(m => m.status === 'Available').length;
 
   return (
-    <div className={`space-y-3 ${className}`}>
+    <div className={`space-y-5 ${className}`}>
+      {/* Section Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div>
+          <h4 className="text-sm font-semibold text-foreground">Whisper 常用模型</h4>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            下载后点击已就绪的模型卡片即可立即切换
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-card border border-border text-muted-foreground">
+          <span className="w-1.5 h-1.5 rounded-full bg-green-500"></span>
+          已下载 {availableCount} / {models.length} 个模型
+        </span>
+      </div>
+
       {/* Basic Models */}
       <div className="space-y-3">
         {basicModels.map((model) => {
@@ -517,36 +540,43 @@ export function ModelManager({
 
       {/* Advanced Models */}
       {advancedModels.length > 0 && (
-        <Accordion type="single" collapsible className="w-full">
-          <AccordionItem value="advanced-models">
-            <AccordionTrigger>
-              <span className='text-lg'>高级模型</span>
-            </AccordionTrigger>
-            <AccordionContent>
-              <div className="space-y-3 pt-4">
-                {advancedModels.map((model) => (
-                  <ModelCard
-                    key={model.name}
-                    model={model}
-                    isSelected={selectedModel === model.name}
-                    isRecommended={false}
-                    onSelect={() => {
-                      if (model.status === 'Available') {
-                        selectModel(model.name);
-                      }
-                    }}
-                    onDownload={() => downloadModel(model.name)}
-                    onCancel={() => cancelDownload(model.name)}
-                    onDelete={() => deleteModel(model.name)}
-                    isDownloading={downloadingModels.has(model.name)}
-                    isCancelling={cancellingModels.has(model.name)}
-                    displayName={getDisplayName(model.name)}
-                  />
-                ))}
-              </div>
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
+        <div className="rounded-xl border border-border bg-card px-5 shadow-sm">
+          <Accordion type="single" collapsible className="w-full">
+            <AccordionItem value="advanced-models" className="border-b-0">
+              <AccordionTrigger className="py-4 hover:no-underline">
+                <div className="flex items-center gap-2.5 text-left">
+                  <span className="text-base font-semibold text-foreground">高级模型</span>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-muted-foreground border border-border">
+                    {advancedModels.length} 个可选
+                  </span>
+                </div>
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className="space-y-3 pt-1 pb-2">
+                  {advancedModels.map((model) => (
+                    <ModelCard
+                      key={model.name}
+                      model={model}
+                      isSelected={selectedModel === model.name}
+                      isRecommended={false}
+                      onSelect={() => {
+                        if (model.status === 'Available') {
+                          selectModel(model.name);
+                        }
+                      }}
+                      onDownload={() => downloadModel(model.name)}
+                      onCancel={() => cancelDownload(model.name)}
+                      onDelete={() => deleteModel(model.name)}
+                      isDownloading={downloadingModels.has(model.name)}
+                      isCancelling={cancellingModels.has(model.name)}
+                      displayName={getDisplayName(model.name)}
+                    />
+                  ))}
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </div>
       )}
 
       {/* Helper text */}
@@ -554,9 +584,9 @@ export function ModelManager({
         <motion.div
           initial={{ opacity: 0, y: -5 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-xs text-muted-foreground text-center pt-2"
+          className="text-xs text-muted-foreground text-center pt-1"
         >
-          Using {getDisplayName(selectedModel)} for transcription
+          当前使用 <span className="font-medium text-foreground">{getDisplayName(selectedModel)}</span> 进行本地转录
         </motion.div>
       )}
     </div>
@@ -608,14 +638,13 @@ function ModelCard({
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       className={`
-        relative rounded-lg border-2 transition-all cursor-pointer
+        relative rounded-xl border transition-all
         ${isSelected && isAvailable
-          ? 'border-blue-500 bg-blue-50'
+          ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm cursor-pointer'
           : isAvailable
-            ? 'border-border hover:border-foreground/30 bg-background'
-            : 'border-border bg-muted'
+            ? 'border-border bg-card hover:border-blue-500/50 hover:bg-accent/40 shadow-sm cursor-pointer'
+            : 'border-border bg-card hover:border-foreground/30 shadow-sm cursor-default'
         }
-        ${isAvailable ? '' : 'cursor-default'}
       `}
       onClick={() => {
         if (isAvailable) onSelect();
@@ -623,83 +652,99 @@ function ModelCard({
     >
       {/* Recommended Badge */}
       {isRecommended && (
-        <div className="absolute -top-2 -right-2 bg-blue-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
-          Recommended
+        <div className="absolute -top-2.5 right-4 bg-blue-600 text-white text-xs px-2.5 py-0.5 rounded-full font-medium shadow-sm">
+          推荐
         </div>
       )}
 
-      <div className="p-3">
-        <div className="flex items-start justify-between mb-2">
-          <div className="flex-1">
-            {/* Model Name and Tagline */}
-            <div className="flex items-center gap-2 flex-wrap mb-2">
-              <span className="text-2xl">{getModelIcon(model.accuracy)}</span>
-              <h3 className="font-semibold text-foreground">{displayName}</h3>
-              <span className="text-sm text-muted-foreground">•</span>
-              <span className="text-sm text-muted-foreground">{getModelTagline(model.name, model.speed, model.accuracy)}</span>
-              {isSelected && isAvailable && (
-                <motion.span
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  className="bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium flex items-center gap-1"
-                >
-                  ✓
-                </motion.span>
-              )}
-              {isQuantizedModel(model.name) && (
-                <span className={`px-2 py-0.5 rounded-full text-xs ${getModelPerformanceBadge(model.name).color === 'green'
-                  ? 'bg-green-100 text-green-700'
-                  : getModelPerformanceBadge(model.name).color === 'orange'
-                    ? 'bg-orange-100 text-orange-700'
-                    : 'bg-muted text-foreground'
-                  }`}>
-                  {getModelPerformanceBadge(model.name).label}
-                </span>
-              )}
+      <div className="p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+            {/* Icon Container */}
+            <div
+              className={`w-10 h-10 rounded-lg border flex items-center justify-center text-xl shrink-0 mt-0.5 ${
+                isSelected && isAvailable
+                  ? 'bg-blue-500/15 border-blue-500/30'
+                  : 'bg-secondary/80 border-border'
+              }`}
+            >
+              <span>{getModelIcon(model.accuracy)}</span>
             </div>
 
-            {/* Model Specs */}
-            <div className="flex items-center space-x-4 text-sm text-muted-foreground ml-9 mt-1.5">
-              <span className="flex items-center space-x-1">
-                <span>📦</span>
-                <span>{formatFileSize(model.size_mb)}</span>
-              </span>
-              <span className="flex items-center space-x-1">
-                <span>🎯</span>
-                <span>{accuracyLabelZh(model.accuracy)}</span>
-              </span>
-              <span className="flex items-center space-x-1">
-                <span>⚡</span>
-                <span>{speedLabelZh(model.speed)}</span>
-              </span>
+            <div className="min-w-0 flex-1">
+              {/* Model Name and Badges */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-semibold text-foreground leading-snug">{displayName}</h3>
+                {isSelected && isAvailable && (
+                  <motion.span
+                    initial={{ scale: 0.9, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    className="inline-flex items-center gap-1 bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium"
+                  >
+                    <Check className="w-3 h-3" />
+                    当前使用
+                  </motion.span>
+                )}
+                {isQuantizedModel(model.name) && (
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+                    getModelPerformanceBadge(model.name).color === 'green'
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : getModelPerformanceBadge(model.name).color === 'orange'
+                        ? 'bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                        : 'bg-secondary border-border text-foreground'
+                  }`}>
+                    {getModelPerformanceBadge(model.name).label}
+                  </span>
+                )}
+              </div>
+
+              {/* Tagline */}
+              <p className="text-sm text-muted-foreground mt-1">
+                {getModelTagline(model.name, model.speed, model.accuracy)}
+              </p>
+
+              {/* Model Specs Pills */}
+              <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+                  <HardDrive className="w-3.5 h-3.5 text-foreground/70" />
+                  <span className="font-medium text-foreground/90">{formatFileSize(model.size_mb)}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+                  <Target className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
+                  <span>{accuracyLabelZh(model.accuracy)}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                  <span>{speedLabelZh(model.speed)}</span>
+                </span>
+              </div>
             </div>
           </div>
 
           {/* Status/Action */}
-          <div className="ml-4 flex items-center gap-2">
+          <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-2">
             {isAvailable && (
               <>
-                <div className="flex items-center gap-1.5 text-green-600">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-xs font-medium">就绪</span>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
+                  <span className="text-xs font-medium">已就绪</span>
                 </div>
                 <AnimatePresence>
-                  {isHovered && (
+                  {(isHovered || !isSelected) && (
                     <motion.button
-                      initial={{ opacity: 0, scale: 0.8 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.8 }}
+                      type="button"
+                      initial={{ opacity: 0.5, scale: 0.95 }}
+                      animate={{ opacity: isHovered ? 1 : 0.65, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
                       transition={{ duration: 0.15 }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onDelete();
                       }}
-                      className="text-muted-foreground hover:text-red-600 transition-colors p-1"
+                      className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-colors"
                       title="删除模型以释放空间"
                     >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
+                      <Trash2 className="w-4 h-4" />
                     </motion.button>
                   )}
                 </AnimatePresence>
@@ -708,52 +753,68 @@ function ModelCard({
 
             {isMissing && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDownload();
                 }}
-                className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
+                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
-                Download
+                <Download className="w-4 h-4" />
+                <span>下载</span>
               </button>
             )}
 
             {downloadProgress === null && isError && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDownload();
                 }}
-                className="bg-red-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-red-700 transition-colors"
+                className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
-                Retry
+                <RotateCcw className="w-4 h-4" />
+                <span>重试</span>
               </button>
             )}
 
             {isCorrupted && (
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onDelete();
                   }}
-                  className="bg-orange-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-orange-700 transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
                 >
-                  Delete
+                  <Trash2 className="w-4 h-4" />
+                  <span>删除</span>
                 </button>
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onDownload();
                   }}
-                  className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
                 >
-                  Re-download
+                  <Download className="w-4 h-4" />
+                  <span>重新下载</span>
                 </button>
               </div>
             )}
           </div>
         </div>
+
+        {/* Download error banner with resume hint */}
+        {downloadProgress === null && isError && typeof model.status === 'object' && 'Error' in model.status && (
+          <div className="mt-3 pt-3 border-t border-red-500/20 text-xs text-red-600 dark:text-red-400 space-y-1">
+            <p className="font-medium break-words">下载中断：{model.status.Error}</p>
+            <p className="text-muted-foreground">已下载的进度会保留，点击“重试”将自动断点续传。</p>
+          </div>
+        )}
 
         {/* Full-width Download Progress Bar - PROMINENT */}
         {downloadProgress !== null && (
@@ -761,35 +822,36 @@ function ModelCard({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="mt-3 pt-3 border-t border-border"
+            className="mt-4 pt-3.5 border-t border-border"
           >
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-blue-600">
-                  {isCancelling ? 'Cancelling…' : 'Downloading...'}
+                <span className="text-sm font-medium text-blue-600 dark:text-blue-400">
+                  {isCancelling ? '正在取消…' : '正在下载…'}
                 </span>
                 {!isCancelling && (
-                  <span className="text-sm font-semibold text-blue-600">{Math.round(downloadProgress)}%</span>
+                  <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">{Math.round(downloadProgress)}%</span>
                 )}
               </div>
               {isCancelling ? (
                 <span className="text-xs text-muted-foreground font-medium px-2 py-1">
-                  Cancellation requested
+                  已请求取消
                 </span>
               ) : (
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onCancel();
                   }}
-                  className="text-xs text-muted-foreground hover:text-red-600 font-medium transition-colors px-2 py-1 rounded hover:bg-red-50"
+                  className="text-xs text-muted-foreground hover:text-red-600 dark:hover:text-red-400 font-medium transition-colors px-2.5 py-1 rounded-md border border-border hover:border-red-500/30 hover:bg-red-500/10"
                   title="取消下载"
                 >
-                  Cancel
+                  取消下载
                 </button>
               )}
             </div>
-            <div className="w-full h-2 bg-border rounded-full overflow-hidden">
+            <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
               <motion.div
                 className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full"
                 initial={{ width: 0 }}
@@ -797,13 +859,13 @@ function ModelCard({
                 transition={{ duration: 0.3, ease: 'easeOut' }}
               />
             </div>
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className="text-xs text-muted-foreground mt-1.5">
               {model.size_mb ? (
                 <>
                   {formatFileSize(model.size_mb * downloadProgress / 100)} / {formatFileSize(model.size_mb)}
                 </>
               ) : (
-                'Downloading...'
+                '正在下载…'
               )}
             </p>
           </motion.div>
