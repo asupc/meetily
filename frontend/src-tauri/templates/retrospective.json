@@ -1,0 +1,45 @@
+{
+      "name": "回顾会（敏捷）",
+      "description": "用于持续改进的迭代回顾会模板。",
+      "sections": [
+        {
+          "title": "迭代",
+          "instruction": "迭代名称/编号与日期范围",
+          "format": "string"
+        },
+        {
+          "title": "参会情况",
+          "instruction": "参会者列表",
+          "format": "list"
+        },
+        {
+          "title": "开始做",
+          "instruction": "下个迭代要开始尝试的行动或实验",
+          "format": "list",
+          "item_format": "| **Idea** | **Proposer** |\n| --- | --- |"
+        },
+        {
+          "title": "停止做",
+          "instruction": "需要停止的做法",
+          "format": "list",
+          "item_format": "| **Practice** | **Reason** |\n| --- | --- |"
+        },
+        {
+          "title": "继续做",
+          "instruction": "需要继续保持的做法",
+          "format": "list",
+          "item_format": "| **Practice** | **Notes** |\n| --- | --- |"
+        },
+        {
+          "title": "行动项",
+          "instruction": "具体的实验，含负责人和成功指标",
+          "format": "list",
+          "item_format": "| **Owner** | **Task** | **Due Date** | **Success Metric** |\n| --- | --- | --- | --- |"
+        },
+        {
+          "title": "备注与投票",
+          "instruction": "总结与得票最多的事项",
+          "format": "paragraph"
+        }
+      ]
+    }

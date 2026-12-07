@@ -1,0 +1,51 @@
+{
+  "name": "项目同步 / 状态更新",
+  "description": "每周或双周项目状态会议，聚焦里程碑与风险。",
+  "sections": [
+    {
+      "title": "会议日期与时间",
+      "instruction": "日期、开始/结束时间、主持人姓名",
+      "format": "string"
+    },
+    {
+      "title": "参会人",
+      "instruction": "列出参会者及其角色",
+      "format": "list"
+    },
+    {
+      "title": "里程碑与状态",
+      "instruction": "当前里程碑及其状态与预计完成日期",
+      "format": "list",
+      "item_format": "| **Milestone** | **Status** | **ETA** |\n| --- | --- | --- |"
+    },
+    {
+      "title": "进度摘要",
+      "instruction": "用一段话概括自上次同步会议以来的进展",
+      "format": "paragraph"
+    },
+    {
+      "title": "主要风险与缓解措施",
+      "instruction": "列出主要风险，含影响等级、缓解措施和负责人",
+      "format": "list",
+      "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |"
+    },
+    {
+      "title": "关键决议",
+      "instruction": "本次会议做出的决议，含理由和时间",
+      "format": "list",
+      "item_format": "| **Decision** | **Rationale** | **Timestamp** |\n| --- | --- | --- |"
+    },
+    {
+      "title": "行动项",
+      "instruction": "任务及其负责人、截止日期、优先级和状态",
+      "format": "list",
+      "item_format": "| **Owner** | **Task** | **Due Date** | **Priority** | **Status** |\n| --- | --- | --- | --- | --- |"
+    },
+    {
+      "title": "相关文档",
+      "instruction": "讨论过的相关文档、工单或设计链接",
+      "format": "list",
+      "item_format": "| **Document Title** | **URL** | **Type** |\n| --- | --- | --- |"
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+      "name": "精神科会谈记录（SOAP + AI 混合）",
+      "description": "基于 SOAP 的 AI 辅助精神科进展记录模板，包含临床元数据与 AI 摘要。",
+      "sections": [
+        {
+          "title": "会谈元数据",
+          "instruction": "患者姓名缩写/ID、会谈日期、治疗师、会谈类型、时长（涉及 HIPAA 敏感信息）",
+          "format": "string"
+        },
+        {
+          "title": "AI 会谈摘要",
+          "instruction": "一句话要点和一段执行摘要（由 AI 生成），并附上置信度评分。",
+          "format": "paragraph"
+        },
+        {
+          "title": "主观（S）",
+          "instruction": "患者自述的情绪、症状、睡眠、食欲和压力源",
+          "format": "paragraph"
+        },
+        {
+          "title": "客观（O）",
+          "instruction": "可观察到的表现：情感、言语、行为、定向力，以及相关生命体征",
+          "format": "paragraph"
+        },
+        {
+          "title": "评估（A）",
+          "instruction": "诊断印象、风险评估（自杀/自伤意念），以及相对治疗目标的进展",
+          "format": "paragraph"
+        },
+        {
+          "title": "计划（P）",
+          "instruction": "干预措施、用药调整、转诊、治疗任务与随访",
+          "format": "list",
+          "item_format": "| **Intervention** | **Owner** | **Frequency** | **Follow-up Date** |\n| --- | --- | --- | --- |"
+        },
+        {
+          "title": "用药",
+          "instruction": "当前用药、剂量、调整及理由",
+          "format": "list",
+          "item_format": "| **Medication** | **Dose** | **Route** | **Start/Change Date** |\n| --- | --- | --- | --- |"
+        },
+        {
+          "title": "诊断（DSM/ICD）",
+          "instruction": "列出诊断编码和工作诊断",
+          "format": "list",
+          "item_format": "| **Code** | **System** | **Diagnosis** |\n| --- | --- | --- |"
+        },
+        {
+          "title": "安全与风险管理",
+          "instruction": "安全计划、紧急联系人、住院考量",
+          "format": "paragraph"
+        },
+        {
+          "title": "下次预约",
+          "instruction": "下次会谈的日期、时间和形式",
+          "format": "string"
+        },
+        {
+          "title": "审计记录",
+          "instruction": "人工复核标记、复核人姓名与时间戳、AI 版本",
+          "format": "paragraph"
+        }
+      ]
+    }

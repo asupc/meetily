@@ -1,0 +1,355 @@
+import React, { useState, useEffect } from 'react';
+import { Switch } from '@/components/ui/switch';
+import { FolderOpen, FolderCog, RotateCcw, Loader2 } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
+import Analytics from '@/lib/analytics';
+import { cachedDeviceLabel } from '@/lib/audioDevices';
+import { toast } from 'sonner';
+import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { useConfig } from '@/contexts/ConfigContext';
+
+export interface RecordingPreferences {
+  device_selection_version: [number, number];
+  save_folder: string;
+  auto_save: boolean;
+  file_format: string;
+  preferred_mic_device: string | null;
+  preferred_system_device: string | null;
+}
+
+interface RecordingSettingsProps {
+  onSave?: (preferences: RecordingPreferences) => void;
+}
+
+export function RecordingSettings({ onSave }: RecordingSettingsProps) {
+  const [preferences, setPreferences] = useState<RecordingPreferences>({
+    save_folder: '',
+    auto_save: true,
+    file_format: 'mp4',
+    device_selection_version: [1, 1],
+    preferred_mic_device: null,
+    preferred_system_device: null
+  });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showRecordingNotification, setShowRecordingNotification] = useState(true);
+  const [isChoosingFolder, setIsChoosingFolder] = useState(false);
+  const { isRecording } = useRecordingState();
+  const { setSelectedDevices } = useConfig();
+
+  // Load recording preferences on component mount
+  useEffect(() => {
+    const loadPreferences = async () => {
+      try {
+        const prefs = await invoke<RecordingPreferences>('get_recording_preferences');
+        setPreferences(prefs);
+      } catch (error) {
+        console.error('Failed to load recording preferences:', error);
+        toast.error('无法加载录音偏好', { description: String(error) });
+        // If loading fails, get default folder path
+        try {
+          const defaultPath = await invoke<string>('get_default_recordings_folder_path');
+          setPreferences(prev => ({ ...prev, save_folder: defaultPath }));
+        } catch (defaultError) {
+          console.error('Failed to get default folder path:', defaultError);
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadPreferences();
+  }, []);
+
+  // Load recording notification preference
+  useEffect(() => {
+    const loadNotificationPref = async () => {
+      try {
+        const { Store } = await import('@tauri-apps/plugin-store');
+        const store = await Store.load('preferences.json');
+        const show = await store.get<boolean>('show_recording_notification') ?? true;
+        setShowRecordingNotification(show);
+      } catch (error) {
+        console.error('Failed to load notification preference:', error);
+      }
+    };
+    loadNotificationPref();
+  }, []);
+
+  const handleAutoSaveToggle = async (enabled: boolean) => {
+    const newPreferences = { ...preferences, auto_save: enabled };
+    setPreferences(newPreferences);
+    await savePreferences(newPreferences);
+
+    // Track auto-save setting change
+    await Analytics.track('auto_save_recording_toggled', {
+      enabled: enabled.toString()
+    });
+  };
+
+  const handleDeviceChange = async (devices: SelectedDevices) => {
+    const newPreferences: RecordingPreferences = {
+      ...preferences,
+      device_selection_version: [
+        devices.micDevice !== preferences.preferred_mic_device ? 1 : preferences.device_selection_version[0],
+        devices.systemDevice !== preferences.preferred_system_device ? 1 : preferences.device_selection_version[1],
+      ],
+      preferred_mic_device: devices.micDevice,
+      preferred_system_device: devices.systemDevice
+    };
+    setPreferences(newPreferences);
+    // Sync the in-memory selection ConfigContext exposes to the start path.
+    // Without this, the picker only writes to disk (loaded into context once at
+    // app mount), so a newly-chosen mic isn't honored until the next launch —
+    // start keeps sending the stale launch-time device.
+    setSelectedDevices(devices);
+    await savePreferences(newPreferences);
+
+    // Track default device preference changes
+    // Note: Individual device selection analytics are tracked in DeviceSelection component
+    await Analytics.track('default_devices_changed', {
+      has_preferred_microphone: (!!devices.micDevice).toString(),
+      has_preferred_system_audio: (!!devices.systemDevice).toString()
+    });
+  };
+
+  const handleChooseFolder = async () => {
+    if (isRecording) return;
+    setIsChoosingFolder(true);
+    try {
+      const selected = await invoke<string | null>('select_recording_folder');
+      if (!selected) return; // 用户取消了选择
+
+      const newPreferences = { ...preferences, save_folder: selected };
+      setPreferences(newPreferences);
+      await invoke('set_recording_preferences', { preferences: newPreferences });
+      const saved = await invoke<RecordingPreferences>('get_recording_preferences');
+      setPreferences(saved);
+      onSave?.(saved);
+      toast.success('录音目录已更新', { description: selected });
+    } catch (error) {
+      console.error('Failed to change recordings folder:', error);
+      toast.error('更改录音目录失败', {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setIsChoosingFolder(false);
+    }
+  };
+
+  const handleResetFolder = async () => {
+    if (isRecording) return;
+    try {
+      const defaultPath = await invoke<string>('get_default_recordings_folder_path');
+      const newPreferences = { ...preferences, save_folder: defaultPath };
+      setPreferences(newPreferences);
+      await invoke('set_recording_preferences', { preferences: newPreferences });
+      const saved = await invoke<RecordingPreferences>('get_recording_preferences');
+      setPreferences(saved);
+      onSave?.(saved);
+      toast.success('已恢复默认录音目录', { description: defaultPath });
+    } catch (error) {
+      console.error('Failed to reset recordings folder:', error);
+      toast.error('恢复默认目录失败', {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  const handleOpenFolder = async () => {
+    try {
+      await invoke('open_recordings_folder');
+    } catch (error) {
+      console.error('Failed to open recordings folder:', error);
+    }
+  };
+
+  const handleNotificationToggle = async (enabled: boolean) => {
+    try {
+      setShowRecordingNotification(enabled);
+      const { Store } = await import('@tauri-apps/plugin-store');
+      const store = await Store.load('preferences.json');
+      await store.set('show_recording_notification', enabled);
+      await store.save();
+      toast.success('偏好已保存');
+      await Analytics.track('recording_notification_preference_changed', {
+        enabled: enabled.toString()
+      });
+    } catch (error) {
+      console.error('Failed to save notification preference:', error);
+      toast.error('保存偏好失败');
+    }
+  };
+
+  const savePreferences = async (prefs: RecordingPreferences) => {
+    setSaving(true);
+    try {
+      await invoke('set_recording_preferences', { preferences: prefs });
+      const saved = await invoke<RecordingPreferences>('get_recording_preferences');
+      setPreferences(saved);
+      setSelectedDevices({ micDevice: saved.preferred_mic_device, systemDevice: saved.preferred_system_device });
+      onSave?.(saved);
+
+      // Show success toast with device details
+      const micDevice = prefs.preferred_mic_device ? cachedDeviceLabel(prefs.preferred_mic_device) : '默认';
+      const systemDevice = prefs.preferred_system_device ? cachedDeviceLabel(prefs.preferred_system_device) : '默认';
+      toast.success("设备偏好已保存", {
+        description: `麦克风：${micDevice}，系统音频：${systemDevice}`
+      });
+    } catch (error) {
+      console.error('Failed to save recording preferences:', error);
+      toast.error("保存设备偏好失败", {
+        description: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="animate-pulse">
+        <div className="h-4 bg-border rounded w-1/4 mb-4"></div>
+        <div className="h-8 bg-border rounded mb-4"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="text-lg font-semibold mb-4">录音设置</h3>
+        <p className="text-sm text-muted-foreground mb-6">
+          配置会议录音的保存方式。
+        </p>
+      </div>
+
+      {/* Auto Save Toggle */}
+      <div className="flex items-center justify-between p-4 border rounded-lg">
+        <div className="flex-1">
+          <div className="font-medium">保存录音文件</div>
+          <div className="text-sm text-muted-foreground">
+            录音结束后自动保存音频文件
+          </div>
+        </div>
+        <Switch
+          checked={preferences.auto_save}
+          onCheckedChange={handleAutoSaveToggle}
+          disabled={saving}
+        />
+      </div>
+
+      {/* Folder Location - Only shown when auto_save is enabled */}
+      {preferences.auto_save && (
+        <div className="space-y-4">
+          <div className="p-4 border rounded-lg bg-muted">
+            <div className="font-medium mb-2">保存位置</div>
+            <div className="text-sm text-muted-foreground mb-3 break-all">
+              {preferences.save_folder || '默认目录'}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleOpenFolder}
+                className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-md hover:bg-muted transition-colors"
+              >
+                <FolderOpen className="w-4 h-4" />
+                打开文件夹
+              </button>
+              <button
+                onClick={handleChooseFolder}
+                disabled={isRecording || isChoosingFolder || saving}
+                title={isRecording ? '录音进行中无法更改目录' : undefined}
+                className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-md hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isChoosingFolder ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FolderCog className="w-4 h-4" />
+                )}
+                更改目录
+              </button>
+              <button
+                onClick={handleResetFolder}
+                disabled={isRecording || saving}
+                title={isRecording ? '录音进行中无法更改目录' : undefined}
+                className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-md hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="w-4 h-4" />
+                恢复默认
+              </button>
+            </div>
+            {isRecording && (
+              <p className="text-xs text-amber-700 mt-2">
+                录音进行中，无法更改保存目录。请先结束当前录音。
+              </p>
+            )}
+          </div>
+
+          <div className="p-4 border rounded-lg bg-blue-50">
+            <div className="text-sm text-blue-800">
+              <strong>文件格式：</strong> {preferences.file_format.toUpperCase()} 文件
+            </div>
+            <div className="text-xs text-blue-600 mt-1">
+              录音按时间戳保存：Meeting-yyyyMMddHHmmss.{preferences.file_format}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Info when auto_save is disabled */}
+      {!preferences.auto_save && (
+        <div className="p-4 border rounded-lg bg-yellow-50">
+          <div className="text-sm text-yellow-800">
+音频保存已关闭。开启「保存录音文件」后，会议音频将被自动保存。
+          </div>
+        </div>
+      )}
+
+      {/* Recording Notification Toggle */}
+      <div className="flex items-center justify-between p-4 border rounded-lg">
+        <div className="flex-1">
+          <div className="font-medium">录音开始通知</div>
+          <div className="text-sm text-muted-foreground">
+            录音开始时提醒告知参会者
+          </div>
+        </div>
+        <Switch
+          checked={showRecordingNotification}
+          onCheckedChange={handleNotificationToggle}
+        />
+      </div>
+
+      {/* Device Preferences */}
+      <div className="space-y-4">
+        <div className="border-t pt-6">
+          <h4 className="text-base font-medium text-foreground mb-4">默认音频设备</h4>
+          <p className="text-sm text-muted-foreground mb-4">
+            设置录音时默认使用的麦克风与系统音频设备，开始新录音时会自动选中。
+          </p>
+
+          {isRecording && (
+            <p
+              role="status"
+              aria-live="polite"
+              className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2 mb-4"
+            >
+录音进行中无法切换设备。录音中途接入的新设备不会被自动切换，请先结束当前会议再更改设备。
+            </p>
+          )}
+
+          <div className="border rounded-lg p-4 bg-muted">
+            <DeviceSelection
+              selectedDevices={{
+                micDevice: preferences.preferred_mic_device,
+                systemDevice: preferences.preferred_system_device
+              }}
+              onDeviceChange={handleDeviceChange}
+              disabled={saving || isRecording}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

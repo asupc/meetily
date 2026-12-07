@@ -1,0 +1,44 @@
+{
+      "name": "客户 / 销售会议",
+      "description": "记录客户目标、交付物和后续步骤。",
+      "sections": [
+        {
+          "title": "会议元数据",
+          "instruction": "日期、时间、地点/方式、客户经理",
+          "format": "string"
+        },
+        {
+          "title": "参会人",
+          "instruction": "客户方与供应方参会者及其角色",
+          "format": "list"
+        },
+        {
+          "title": "客户目标与成功标准",
+          "instruction": "客户希望达成的目标以及如何衡量成功",
+          "format": "paragraph"
+        },
+        {
+          "title": "约定的交付物",
+          "instruction": "交付物、负责人和截止日期",
+          "format": "list",
+          "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |"
+        },
+        {
+          "title": "讨论的商务条款",
+          "instruction": "讨论的价格、SLA、付款条款或合同事项",
+          "format": "paragraph"
+        },
+        {
+          "title": "风险与顾虑",
+          "instruction": "客户顾虑、阻碍或需要升级的事项",
+          "format": "list",
+          "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |"
+        },
+        {
+          "title": "后续步骤",
+          "instruction": "行动、负责人和截止日期",
+          "format": "list",
+          "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |"
+        }
+      ]
+    }

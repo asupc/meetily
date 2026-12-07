@@ -1,0 +1,39 @@
+{
+  "name": "每日站会",
+  "description": "面向研发/产品团队的限时每日同步。",
+  "sections": [
+    {
+      "title": "日期",
+      "instruction": "YYYY-MM-DD",
+      "format": "string"
+    },
+    {
+      "title": "参会人",
+      "instruction": "列出到场的参会者",
+      "format": "list"
+    },
+    {
+      "title": "昨天",
+      "instruction": "我昨天完成的工作（简短要点）",
+      "format": "list",
+      "example_item_format": "| **负责人** | **已完成工作** |\n| --- | --- |"
+    },
+    {
+      "title": "今天",
+      "instruction": "今天计划的工作（简短要点）",
+      "format": "list",
+      "example_item_format": "| **负责人** | **计划工作** |\n| --- | --- |"
+    },
+    {
+      "title": "阻塞项",
+      "instruction": "任何阻碍事项，已知负责人请注明",
+      "format": "list",
+      "item_format": "| **负责人** | **阻塞项** | 影响 |\n| --- | --- | --- |"
+    },
+    {
+      "title": "备注",
+      "instruction": "可选的简要备注或通知",
+      "format": "paragraph"
+    }
+  ]
+}

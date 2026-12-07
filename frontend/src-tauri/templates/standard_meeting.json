@@ -1,0 +1,27 @@
+{
+  "name": "标准会议纪要",
+  "description": "适用于一般会议的标准模板，聚焦关键结论与行动项。",
+  "sections": [
+    {
+      "title": "摘要",
+      "instruction": "用一段话对整场会议做简要的执行摘要。",
+      "format": "paragraph"
+    },
+    {
+      "title": "关键决议",
+      "instruction": "列出会议中做出的最重要决议。",
+      "format": "list"
+    },
+    {
+      "title": "行动项",
+      "instruction": "列出所有已分配的任务及其负责人和截止日期，并在表格中始终附上对应的转录片段与时间戳。",
+      "format": "list",
+      "item_format": "| **Owner** | Task | Due | Reference Transcript Segment | Segment Time stamp |\n| --- | --- | --- | --- | --- |"
+    },
+    {
+      "title": "讨论要点",
+      "instruction": "概括主要讨论话题、关键论点和重要洞见。",
+      "format": "paragraph"
+    }
+  ]
+}
