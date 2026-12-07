@@ -21,6 +21,8 @@ export interface VirtualizedTranscriptViewProps {
     isProcessing?: boolean;
     /** Whether stopping */
     isStopping?: boolean;
+    /** Whether live transcription is active during recording */
+    liveTranscription?: boolean;
     /** Enable streaming effect for latest segment */
     enableStreaming?: boolean;
     /** Show confidence indicators */
@@ -116,6 +118,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     isPaused = false,
     isProcessing = false,
     isStopping = false,
+    liveTranscription = true,
     enableStreaming = false,
     showConfidence = true,
     disableAutoScroll = false,
@@ -249,10 +252,18 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                 <div className={`w-3 h-3 rounded-full ${isPaused ? 'bg-orange-500' : 'bg-blue-500 animate-pulse'}`}></div>
                             </div>
                             <p className="text-sm text-muted-foreground">
-                                {isPaused ? '录音已暂停' : '正在聆听语音…'}
+                                {isPaused
+                                    ? '录音已暂停'
+                                    : liveTranscription
+                                        ? '正在聆听语音…'
+                                        : '正在录音（纯录音模式）'}
                             </p>
                             <p className="text-xs mt-1 text-muted-foreground">
-                                {isPaused ? '点击继续以恢复录音' : '说话即可看到实时转录'}
+                                {isPaused
+                                    ? '点击继续以恢复录音'
+                                    : liveTranscription
+                                        ? '说话即可看到实时转录'
+                                        : '未加载转录模型，录音结束后可在会议详情中选择模型转录'}
                             </p>
                         </>
                     ) : (

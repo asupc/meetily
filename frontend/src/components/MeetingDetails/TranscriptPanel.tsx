@@ -1,10 +1,12 @@
 "use client";
 
 import { Transcript, TranscriptSegmentData } from '@/types';
-import { TranscriptView } from '@/components/TranscriptView';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
-import { useMemo } from 'react';
+import { RetranscribeDialog } from './RetranscribeDialog';
+import { Button } from '@/components/ui/button';
+import { Mic, Sparkles } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
 
 interface TranscriptPanelProps {
   transcripts: Transcript[];
@@ -49,6 +51,14 @@ export function TranscriptPanel({
   meetingFolderPath,
   onRefetchTranscripts,
 }: TranscriptPanelProps) {
+  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+
+  const handleRetranscribeComplete = useCallback(async () => {
+    if (onRefetchTranscripts) {
+      await onRefetchTranscripts();
+    }
+  }, [onRefetchTranscripts]);
+
   // Convert transcripts to segments if pagination is not used but we want virtualization
   const convertedSegments = useMemo(() => {
     if (usePagination && segments) {
@@ -64,38 +74,79 @@ export function TranscriptPanel({
     }));
   }, [transcripts, usePagination, segments]);
 
+  const effectiveTranscriptCount = usePagination
+    ? (totalCount ?? convertedSegments.length)
+    : (transcripts?.length || 0);
+  const canTranscribeAudio = Boolean(meetingId && meetingFolderPath);
+
   return (
     <div className="flex h-full min-w-0 w-full bg-background flex-col relative @container">
       {/* Title area */}
       <div className="p-4 border-b border-border">
         <TranscriptButtonGroup
-          transcriptCount={usePagination ? (totalCount ?? convertedSegments.length) : (transcripts?.length || 0)}
+          transcriptCount={effectiveTranscriptCount}
           onCopyTranscript={onCopyTranscript}
           onOpenMeetingFolder={onOpenMeetingFolder}
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
           onRefetchTranscripts={onRefetchTranscripts}
+          onOpenRetranscribe={canTranscribeAudio ? () => setShowRetranscribeDialog(true) : undefined}
         />
       </div>
 
-      {/* Transcript content - use virtualized view for better performance */}
+      {/* Transcript content - show audio transcription CTA when saved meeting has no transcripts yet */}
       <div className="flex-1 overflow-hidden pb-4">
-        <VirtualizedTranscriptView
-          segments={convertedSegments}
-          isRecording={isRecording}
-          isPaused={false}
-          isProcessing={false}
-          isStopping={false}
-          enableStreaming={false}
-          showConfidence={true}
-          disableAutoScroll={disableAutoScroll}
-          hasMore={hasMore}
-          isLoadingMore={isLoadingMore}
-          totalCount={totalCount}
-          loadedCount={loadedCount}
-          onLoadMore={onLoadMore}
-        />
+        {!isRecording && convertedSegments.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center px-6 text-center">
+            <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mb-4">
+              <Mic className="w-6 h-6 text-muted-foreground" />
+            </div>
+            <p className="text-base font-semibold text-foreground">本次会议暂无转录内容</p>
+            <p className="text-sm text-muted-foreground mt-1.5 max-w-sm">
+              {canTranscribeAudio
+                ? '录音文件已保存，你可以选择已下载的语音模型立即转录本次录音。'
+                : '本次会议尚未生成转录文本。'}
+            </p>
+            {canTranscribeAudio && (
+              <Button
+                type="button"
+                className="mt-5 bg-blue-600 hover:bg-blue-700 text-white"
+                onClick={() => setShowRetranscribeDialog(true)}
+              >
+                <Sparkles className="w-4 h-4 mr-2" />
+                使用模型转录
+              </Button>
+            )}
+          </div>
+        ) : (
+          <VirtualizedTranscriptView
+            segments={convertedSegments}
+            isRecording={isRecording}
+            isPaused={false}
+            isProcessing={false}
+            isStopping={false}
+            enableStreaming={false}
+            showConfidence={true}
+            disableAutoScroll={disableAutoScroll}
+            hasMore={hasMore}
+            isLoadingMore={isLoadingMore}
+            totalCount={totalCount}
+            loadedCount={loadedCount}
+            onLoadMore={onLoadMore}
+          />
+        )}
       </div>
+
+      {canTranscribeAudio && meetingId && meetingFolderPath && (
+        <RetranscribeDialog
+          open={showRetranscribeDialog}
+          onOpenChange={setShowRetranscribeDialog}
+          meetingId={meetingId}
+          meetingFolderPath={meetingFolderPath}
+          hasExistingTranscripts={effectiveTranscriptCount > 0}
+          onComplete={handleRetranscribeComplete}
+        />
+      )}
 
       {/* Custom prompt input at bottom of transcript section */}
       {!isRecording && convertedSegments.length > 0 && (

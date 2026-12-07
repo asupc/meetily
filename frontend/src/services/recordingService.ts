@@ -15,14 +15,23 @@ export interface RecordingState {
   is_recording: boolean;
   is_paused: boolean;
   is_active: boolean;
+  live_transcription?: boolean;
   recording_duration: number | null;
   active_duration: number | null;
+}
+
+export interface RecordingStartedPayload {
+  message?: string;
+  devices?: string[];
+  workers?: number;
+  live_transcription?: boolean;
 }
 
 export interface RecordingStoppedPayload {
   message: string;
   folder_path?: string;
   meeting_name?: string;
+  live_transcription?: boolean;
 }
 
 // Bound the start invoke: > ~40s Bluetooth mic cold-start and ~90s worst-case
@@ -136,8 +145,10 @@ export class RecordingService {
    * @param callback - Function to call when recording starts
    * @returns Promise that resolves to unlisten function
    */
-  async onRecordingStarted(callback: () => void): Promise<UnlistenFn> {
-    return listen('recording-started', callback);
+  async onRecordingStarted(callback: (payload?: RecordingStartedPayload) => void): Promise<UnlistenFn> {
+    return listen<RecordingStartedPayload>('recording-started', (event) => {
+      callback(event.payload);
+    });
   }
 
   /**

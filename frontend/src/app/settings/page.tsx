@@ -29,6 +29,15 @@ export default function SettingsPage() {
 
   const [activeTab, setActiveTab] = useState('general');
 
+  // Allow deep-linking to a specific settings tab via ?tab=<tabValue>
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    if (requestedTab && TABS.some((tab) => tab.value === requestedTab)) {
+      setActiveTab(requestedTab);
+    }
+  }, []);
+
   // Load saved transcript configuration on mount
   useEffect(() => {
     const loadTranscriptConfig = async () => {

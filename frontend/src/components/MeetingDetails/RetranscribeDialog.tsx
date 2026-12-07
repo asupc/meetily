@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { RefreshCw, Globe, Loader2, AlertCircle, CheckCircle2, X, Cpu } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { RefreshCw, Globe, Loader2, AlertCircle, X, Cpu, Download } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -28,6 +29,7 @@ interface RetranscribeDialogProps {
   onOpenChange: (open: boolean) => void;
   meetingId: string;
   meetingFolderPath: string | null;
+  hasExistingTranscripts?: boolean;
   onComplete?: () => void;
 }
 
@@ -55,8 +57,10 @@ export function RetranscribeDialog({
   onOpenChange,
   meetingId,
   meetingFolderPath,
+  hasExistingTranscripts = true,
   onComplete,
 }: RetranscribeDialogProps) {
+  const router = useRouter();
   const { selectedLanguage, transcriptModelConfig } = useConfig();
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState<RetranscriptionProgress | null>(null);
@@ -140,7 +144,7 @@ export function RetranscribeDialog({
           if (event.payload.meeting_id === meetingId) {
             setIsProcessing(false);
             toast.success(
-              `Retranscription complete! ${event.payload.segments_count} segments created.`
+              `转录完成！已生成 ${event.payload.segments_count} 条转录片段。`
             );
             onCompleteRef.current?.();
             onOpenChangeRef.current(false);
@@ -253,17 +257,17 @@ export function RetranscribeDialog({
             {isProcessing ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
-                正在重新转录…
+                {hasExistingTranscripts ? '正在重新转录…' : '正在转录录音…'}
               </>
             ) : error ? (
               <>
                 <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
-                重新转录失败
+                {hasExistingTranscripts ? '重新转录失败' : '转录失败'}
               </>
             ) : (
               <>
                 <RefreshCw className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                重新转录会议
+                {hasExistingTranscripts ? '重新转录会议' : '使用模型转录录音'}
               </>
             )}
           </DialogTitle>
@@ -271,8 +275,10 @@ export function RetranscribeDialog({
             {isProcessing
               ? progress?.message || '正在处理音频…'
               : error
-                ? '重新转录时发生错误'
-                : '使用不同的语言或模型重新处理音频'}
+                ? (hasExistingTranscripts ? '重新转录时发生错误' : '转录时发生错误')
+                : (hasExistingTranscripts
+                  ? '使用不同的语言或模型重新处理音频'
+                  : '选择语言与已下载的语音模型来转录本次录音')}
           </DialogDescription>
         </DialogHeader>
 
@@ -326,9 +332,24 @@ export function RetranscribeDialog({
           )}
 
           {!isProcessing && !error && !loadingModels && availableModels.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              暂无已下载的 Whisper 模型，请先在“设置 → 转录”中下载。
-            </p>
+            <div className="rounded-lg border border-border bg-muted/50 p-3.5 space-y-2.5">
+              <p className="text-sm text-foreground font-medium">尚未下载语音转录模型</p>
+              <p className="text-xs text-muted-foreground">
+                请先在“设置 → 转录”中下载任意 Whisper 模型，下载完成后即可随时回来转录这段录音。
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onOpenChange(false);
+                  router.push('/settings?tab=Transcriptionmodels');
+                }}
+              >
+                <Download className="h-4 w-4 mr-1.5" />
+                前往设置下载模型
+              </Button>
+            </div>
           )}
 
           {isProcessing && progress && (
@@ -370,7 +391,7 @@ export function RetranscribeDialog({
                 disabled={!meetingFolderPath || loadingModels || !selectedModelDetails}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
-                开始重新转录
+                {hasExistingTranscripts ? '开始重新转录' : '开始转录'}
               </Button>
             </>
           )}

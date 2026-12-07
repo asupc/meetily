@@ -31,6 +31,7 @@ interface RecordingState {
   isRecording: boolean;           // Is a recording session active
   isPaused: boolean;              // Is the recording paused
   isActive: boolean;              // Is actively recording (recording && !paused)
+  liveTranscription: boolean;     // Whether live transcription is active for the current recording
   recordingDuration: number | null;  // Total duration including pauses
   activeDuration: number | null;     // Active recording time (excluding pauses)
 
@@ -65,6 +66,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     isRecording: false,
     isPaused: false,
     isActive: false,
+    liveTranscription: true,
     recordingDuration: null,
     activeDuration: null,
     status: RecordingStatus.IDLE,  // NEW: Initialize with IDLE status
@@ -97,6 +99,9 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         isRecording: backendState.is_recording,
         isPaused: backendState.is_paused,
         isActive: backendState.is_active,
+        liveTranscription: backendState.is_recording
+          ? (backendState.live_transcription ?? prev.liveTranscription)
+          : true,
         recordingDuration: backendState.recording_duration,
         activeDuration: backendState.active_duration,
       }));
@@ -141,13 +146,14 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     const setupListeners = async () => {
       try {
         // Recording started
-        const unlistenStarted = await recordingService.onRecordingStarted(() => {
-          console.log('[RecordingStateContext] Recording started event');
+        const unlistenStarted = await recordingService.onRecordingStarted((payload) => {
+          console.log('[RecordingStateContext] Recording started event', payload);
           setState(prev => ({
             ...prev,
             isRecording: true,
             isPaused: false,
             isActive: true,
+            liveTranscription: payload?.live_transcription ?? true,
             status: RecordingStatus.RECORDING,  // NEW: Set status to RECORDING
           }));
           startPolling();
@@ -193,6 +199,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
               isRecording: false,
               isPaused: false,
               isActive: false,
+              liveTranscription: true,
               recordingDuration: null,
               activeDuration: null,
             };

@@ -116,8 +116,24 @@ export function useRecordingStart(
     }
   }, [getTranscriptionProvider]);
 
-  // The Rust recording command validates the same provider again before capture.
-  const checkModelReady = checkTranscriptionModelReady;
+  // Non-blocking notice when starting without a ready transcription model.
+  const notifyIfAudioOnlyMode = useCallback(async () => {
+    const modelReady = await checkTranscriptionModelReady();
+    if (modelReady) return;
+
+    const isDownloading = await checkIfModelDownloading();
+    if (isDownloading) {
+      toast.info('已进入纯录音模式', {
+        description: '转录模型正在下载中，录音结束后可在会议详情中选择模型转录。',
+        duration: 5000,
+      });
+    } else {
+      toast.info('已进入纯录音模式', {
+        description: '当前未下载转录模型，本次仅保存录音，结束后可选择模型进行转录。',
+        duration: 5000,
+      });
+    }
+  }, [checkTranscriptionModelReady, checkIfModelDownloading]);
 
   // Handle manual recording start (from button click)
   const handleRecordingStart = useCallback(async () => {
@@ -129,27 +145,8 @@ export function useRecordingStart(
     try {
       console.log('handleRecordingStart called - checking selected transcription model status');
 
-      // Check the selected transcription model before starting.
-      const modelReady = await checkModelReady();
-      if (!modelReady) {
-        const isDownloading = await checkIfModelDownloading();
-        if (isDownloading) {
-          toast.info('模型正在下载', {
-            description: '请等待转录模型下载完成后再开始录音。',
-            duration: 5000,
-          });
-        } else {
-          toast.error('转录模型未就绪', {
-            description: '请先下载转录模型再开始录音。',
-            duration: 5000,
-          });
-          showModal?.('modelSelector', '需要先设置转录模型');
-        }
-        setStatus(RecordingStatus.IDLE);
-        return;
-      }
-
-      console.log('Selected transcription model ready - setting up meeting title and state');
+      // Allow recording even if no transcription model is downloaded yet.
+      await notifyIfAudioOnlyMode();
 
       const randomTitle = generateMeetingTitle();
       setMeetingTitle(randomTitle);
@@ -204,7 +201,7 @@ export function useRecordingStart(
     } finally {
       isStartingRef.current = false;
     }
-  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, checkModelReady, checkIfModelDownloading, selectedDevices, showModal, setStatus]);
+  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, notifyIfAudioOnlyMode, selectedDevices, setStatus]);
 
   // Check for autoStartRecording flag and start recording automatically
   useEffect(() => {
@@ -216,26 +213,8 @@ export function useRecordingStart(
           setIsAutoStarting(true);
           sessionStorage.removeItem('autoStartRecording'); // Clear the flag
 
-          // Check the selected transcription model before starting.
-          const modelReady = await checkModelReady();
-          if (!modelReady) {
-            const isDownloading = await checkIfModelDownloading();
-            if (isDownloading) {
-              toast.info('模型正在下载', {
-                description: '请等待转录模型下载完成后再开始录音。',
-                duration: 5000,
-              });
-            } else {
-              toast.error('转录模型未就绪', {
-                description: '请先下载一个转录模型后再开始录音。',
-                duration: 5000,
-              });
-              showModal?.('modelSelector', '需要先设置转录模型');
-            }
-            setStatus(RecordingStatus.IDLE);
-            setIsAutoStarting(false);
-            return;
-          }
+          // Allow recording even if no transcription model is downloaded yet.
+          await notifyIfAudioOnlyMode();
 
           // Start the actual backend recording
           try {
@@ -294,9 +273,7 @@ export function useRecordingStart(
     setIsRecording,
     clearTranscripts,
     setIsMeetingActive,
-    checkModelReady,
-    checkIfModelDownloading,
-    showModal,
+    notifyIfAudioOnlyMode,
     setStatus,
   ]);
 
@@ -311,26 +288,8 @@ export function useRecordingStart(
       console.log('Direct start from sidebar - checking selected transcription model status');
       setIsAutoStarting(true);
 
-      // Check the selected transcription model before starting.
-      const modelReady = await checkModelReady();
-      if (!modelReady) {
-        const isDownloading = await checkIfModelDownloading();
-        if (isDownloading) {
-          toast.info('模型正在下载', {
-            description: '请等待转录模型下载完成后再开始录音。',
-            duration: 5000,
-          });
-        } else {
-          toast.error('转录模型未就绪', {
-            description: '请先下载一个转录模型后再开始录音。',
-            duration: 5000,
-          });
-          showModal?.('modelSelector', '需要先设置转录模型');
-        }
-        setStatus(RecordingStatus.IDLE);
-        setIsAutoStarting(false);
-        return;
-      }
+      // Allow recording even if no transcription model is downloaded yet.
+      await notifyIfAudioOnlyMode();
 
       try {
         // Generate meeting title
@@ -390,9 +349,7 @@ export function useRecordingStart(
     setIsRecording,
     clearTranscripts,
     setIsMeetingActive,
-    checkModelReady,
-    checkIfModelDownloading,
-    showModal,
+    notifyIfAudioOnlyMode,
     setStatus,
   ]);
 

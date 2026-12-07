@@ -15,6 +15,7 @@ interface TranscriptButtonGroupProps {
   meetingId?: string;
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
+  onOpenRetranscribe?: () => void;
 }
 
 
@@ -25,9 +26,15 @@ export function TranscriptButtonGroup({
   meetingId,
   meetingFolderPath,
   onRefetchTranscripts,
+  onOpenRetranscribe,
 }: TranscriptButtonGroupProps) {
   const { betaFeatures } = useConfig();
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+
+  const canTranscribeAudio = Boolean(
+    meetingId && meetingFolderPath && (transcriptCount === 0 || betaFeatures.importAndRetranscribe)
+  );
+  const hasExistingTranscripts = transcriptCount > 0;
 
   const handleRetranscribeComplete = useCallback(async () => {
     // Refetch transcripts to show the updated data
@@ -66,28 +73,35 @@ export function TranscriptButtonGroup({
           <span className="hidden @[22rem]:inline">录音</span>
         </Button>
 
-        {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
+        {canTranscribeAudio && (
           <Button
             size="sm"
             variant="outline"
             className="bg-gradient-to-r from-blue-50 dark:from-blue-950/40 to-purple-50 dark:to-purple-950/40 hover:from-blue-100 dark:hover:from-blue-900/50 hover:to-purple-100 dark:hover:to-purple-900/50 border-blue-200 dark:border-blue-900 px-2 @[22rem]:px-4"
             onClick={() => {
-              setShowRetranscribeDialog(true);
+              if (onOpenRetranscribe) {
+                onOpenRetranscribe();
+              } else {
+                setShowRetranscribeDialog(true);
+              }
             }}
-            title="重新转录以增强已录制的音频"
+            title={hasExistingTranscripts ? '重新转录以增强已录制的音频' : '选择语音模型转录已录制的音频'}
           >
             <RefreshCw className="@[22rem]:mr-2" size={18} />
-            <span className="hidden @[22rem]:inline">增强</span>
+            <span className="hidden @[22rem]:inline">
+              {hasExistingTranscripts ? '增强' : '模型转录'}
+            </span>
           </Button>
         )}
       </ButtonGroup>
 
-      {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
+      {!onOpenRetranscribe && canTranscribeAudio && meetingId && meetingFolderPath && (
         <RetranscribeDialog
           open={showRetranscribeDialog}
           onOpenChange={setShowRetranscribeDialog}
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
+          hasExistingTranscripts={hasExistingTranscripts}
           onComplete={handleRetranscribeComplete}
         />
       )}
