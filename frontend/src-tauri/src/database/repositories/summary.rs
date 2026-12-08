@@ -202,7 +202,7 @@ impl SummaryProcessesRepository {
                 result = COALESCE(result_backup, result),
                 result_backup = NULL,
                 result_backup_timestamp = NULL
-            WHERE meeting_id = ? AND start_time = ? AND LOWER(status) = 'pending'
+            WHERE meeting_id = ? AND start_time = ? AND LOWER(status) IN ('pending', 'processing')
             "#,
         )
         .bind(now)
@@ -212,6 +212,34 @@ impl SummaryProcessesRepository {
         .execute(pool)
         .await?;
         Ok(update.rows_affected() == 1)
+    }
+
+    /// Recovers summary processes left in `pending` / `processing` from a previous
+    /// app session (e.g. app closed, crashed, or upgraded mid-generation).
+    /// Restores any backed-up prior summary so the meeting returns to a usable state.
+    pub async fn recover_interrupted_processes(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+        let now = Utc::now();
+
+        let update = sqlx::query(
+            r#"
+            UPDATE summary_processes
+            SET
+                status = 'cancelled',
+                updated_at = ?,
+                end_time = ?,
+                error = 'Summary generation was interrupted when the app closed',
+                result = COALESCE(result_backup, result),
+                result_backup = NULL,
+                result_backup_timestamp = NULL
+            WHERE LOWER(status) IN ('pending', 'processing')
+            "#,
+        )
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await?;
+
+        Ok(update.rows_affected())
     }
 }
 
@@ -361,5 +389,70 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(status, "PENDING");
+    }
+
+    #[tokio::test]
+    async fn recover_interrupted_processes_restores_backup_and_preserves_terminal_rows() {
+        let pool = test_pool().await;
+        let started_at = Utc::now();
+        let previous = r#"{"markdown":"saved summary"}"#;
+
+        // Interrupted regeneration with backup
+        seed_pending(
+            &pool,
+            "interrupted-regen",
+            started_at,
+            Some(previous),
+            Some(previous),
+        )
+        .await;
+        // Interrupted first-time generation without prior summary
+        seed_pending(&pool, "interrupted-first", started_at, None, None).await;
+        // Already completed meeting must stay untouched
+        seed_pending(&pool, "already-completed", started_at, None, None).await;
+        assert!(
+            SummaryProcessesRepository::update_process_completed(
+                &pool,
+                "already-completed",
+                started_at,
+                json!({"markdown": "done"}),
+                1,
+                1.0,
+            )
+            .await
+            .unwrap()
+        );
+
+        let recovered = SummaryProcessesRepository::recover_interrupted_processes(&pool)
+            .await
+            .unwrap();
+        assert_eq!(recovered, 2);
+
+        let regen_row: (String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT status, result, result_backup FROM summary_processes WHERE meeting_id = 'interrupted-regen'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            regen_row,
+            ("cancelled".to_string(), Some(previous.to_string()), None)
+        );
+
+        let first_row: (String, Option<String>) = sqlx::query_as(
+            "SELECT status, result FROM summary_processes WHERE meeting_id = 'interrupted-first'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(first_row, ("cancelled".to_string(), None));
+
+        let completed_status: String = sqlx::query_scalar(
+            "SELECT status FROM summary_processes WHERE meeting_id = 'already-completed'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(completed_status, "completed");
     }
 }

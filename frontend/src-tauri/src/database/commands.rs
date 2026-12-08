@@ -1,9 +1,10 @@
-use log::{error, info};
+use log::{error, info, warn};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::manager::DatabaseManager;
+use super::repositories::summary::SummaryProcessesRepository;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -159,6 +160,18 @@ pub async fn import_and_initialize_database(
             error!("Failed to import legacy database: {}", e);
             format!("导入数据库失败：{}", e)
         })?;
+
+    match SummaryProcessesRepository::recover_interrupted_processes(db_manager.pool()).await {
+        Ok(0) => {}
+        Ok(count) => warn!(
+            "Recovered {} interrupted summary process(es) from imported database",
+            count
+        ),
+        Err(e) => error!(
+            "Failed to recover interrupted summary processes after import: {}",
+            e
+        ),
+    }
 
     // Update app state with the new manager
     app.manage(AppState { db_manager });

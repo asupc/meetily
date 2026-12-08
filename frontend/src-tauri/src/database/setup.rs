@@ -1,7 +1,8 @@
-use log::info;
+use log::{error, info, warn};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::manager::DatabaseManager;
+use super::repositories::summary::SummaryProcessesRepository;
 use crate::state::AppState;
 
 /// Initialize database on app startup
@@ -29,6 +30,15 @@ pub async fn initialize_database_on_startup(app: &AppHandle) -> Result<(), Strin
         let db_manager = DatabaseManager::new_from_app_handle(app)
             .await
             .map_err(|e| format!("Failed to initialize database manager: {}", e))?;
+
+        match SummaryProcessesRepository::recover_interrupted_processes(db_manager.pool()).await {
+            Ok(0) => {}
+            Ok(count) => warn!(
+                "Recovered {} interrupted summary process(es) left pending from a previous session",
+                count
+            ),
+            Err(e) => error!("Failed to recover interrupted summary processes: {}", e),
+        }
 
         app.manage(AppState { db_manager });
         info!("Database initialized successfully");

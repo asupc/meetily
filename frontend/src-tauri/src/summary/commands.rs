@@ -567,27 +567,44 @@ pub async fn api_cancel_summary<R: Runtime>(
     log_info!("api_cancel_summary called for meeting_id: {}", meeting_id);
 
     let cancellation_requested = SummaryService::cancel_summary(&meeting_id, started_at);
-    let cancelled = if cancellation_requested {
-        let pool = state.db_manager.pool();
+    let pool = state.db_manager.pool();
+    // Always attempt compare-and-set cancellation on the matching pending row so
+    // orphaned pending rows (e.g. if no in-memory task exists) can still be cleared,
+    // while already-completed or failed rows remain untouched.
+    let cancelled =
         match SummaryProcessesRepository::update_process_cancelled(pool, &meeting_id, started_at)
             .await
         {
             Ok(true) => {
-                log_info!("Successfully cancelled summary generation for meeting_id: {}", meeting_id);
+                if cancellation_requested {
+                    log_info!(
+                        "Successfully cancelled summary generation for meeting_id: {}",
+                        meeting_id
+                    );
+                } else {
+                    log_warn!(
+                        "Cleared orphaned pending summary process for meeting_id: {}",
+                        meeting_id
+                    );
+                }
                 true
             }
             Ok(false) => {
-                log_info!("Summary generation was already terminal for meeting_id: {}", meeting_id);
+                log_info!(
+                    "Summary generation was already terminal for meeting_id: {}",
+                    meeting_id
+                );
                 false
             }
             Err(error) => {
-                log_error!("Failed to update cancellation status for {}: {}", meeting_id, error);
+                log_error!(
+                    "Failed to update cancellation status for {}: {}",
+                    meeting_id,
+                    error
+                );
                 return Err(format!("Failed to update cancellation status: {}", error));
             }
-        }
-    } else {
-        false
-    };
+        };
 
     Ok(serde_json::json!({
         "cancelled": cancelled,
