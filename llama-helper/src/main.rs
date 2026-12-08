@@ -13,6 +13,7 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{AddBos, LlamaModel};
+use llama_cpp_2::{list_llama_ggml_backend_devices, LlamaBackendDeviceType};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -127,8 +128,53 @@ impl SamplingConfig {
 // VRAM Detection and GPU Layer Calculation
 // ============================================================================
 
-/// Detect available VRAM in GB
+const FULL_GPU_OFFLOAD_LAYERS: u32 = 999;
+const MAX_PROMPT_BATCH_SIZE: u32 = 2048;
+const MAX_UBATCH_SIZE: u32 = 512;
+
+fn compiled_gpu_backend() -> Option<&'static str> {
+    if cfg!(feature = "cuda") {
+        Some("CUDA")
+    } else if cfg!(feature = "vulkan") {
+        Some("Vulkan")
+    } else if cfg!(feature = "metal") {
+        Some("Metal")
+    } else {
+        None
+    }
+}
+
+fn detect_backend_vram_gb() -> Option<f32> {
+    let devices = list_llama_ggml_backend_devices();
+    let best_discrete = devices
+        .iter()
+        .filter(|d| d.device_type == LlamaBackendDeviceType::Gpu && d.memory_free > 0)
+        .max_by_key(|d| d.memory_free);
+
+    let best_device = best_discrete.or_else(|| {
+        devices
+            .iter()
+            .filter(|d| {
+                d.device_type == LlamaBackendDeviceType::IntegratedGpu && d.memory_free > 0
+            })
+            .max_by_key(|d| d.memory_free)
+    })?;
+
+    let free_gb = best_device.memory_free as f32 / (1024.0 * 1024.0 * 1024.0);
+    let total_gb = best_device.memory_total as f32 / (1024.0 * 1024.0 * 1024.0);
+    eprintln!(
+        "🎮 Selected GPU backend device: {} ({}, {:.2} GB free / {:.2} GB total)",
+        best_device.description, best_device.backend, free_gb, total_gb
+    );
+    Some(free_gb)
+}
+
+/// Detect available VRAM in GiB
 fn detect_vram_gb() -> f32 {
+    if let Some(vram) = detect_backend_vram_gb() {
+        return vram;
+    }
+
     #[cfg(feature = "metal")]
     {
         // macOS Metal: Query recommended max working set size
@@ -140,14 +186,12 @@ fn detect_vram_gb() -> f32 {
 
     #[cfg(feature = "cuda")]
     {
-        // NVIDIA CUDA: Query device memory
+        // NVIDIA CUDA: Query device memory via nvidia-smi fallback
         if let Some(vram) = detect_cuda_vram() {
-            eprintln!("CUDA VRAM detected: {:.2} GB", vram);
+            eprintln!("CUDA VRAM detected via nvidia-smi: {:.2} GB", vram);
             return vram;
         }
     }
-
-    /// TODO: Vulkan VRAM detection
 
     eprintln!("VRAM detection not available, using conservative estimate");
     4.0 // Conservative fallback
@@ -174,52 +218,55 @@ fn detect_metal_vram() -> Option<f32> {
 
 #[cfg(feature = "cuda")]
 fn detect_cuda_vram() -> Option<f32> {
-    // Use nvidia-smi to query VRAM
+    // Use nvidia-smi to query VRAM (handles single or multi-GPU output)
     if let Ok(output) = std::process::Command::new("nvidia-smi")
         .args(&["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
         .output()
     {
         if let Ok(stdout) = String::from_utf8(output.stdout) {
-            if let Ok(mb) = stdout.trim().parse::<f32>() {
-                return Some(mb / 1024.0); // Convert MB to GB
+            let max_mb = stdout
+                .lines()
+                .filter_map(|line| line.trim().parse::<f32>().ok())
+                .filter(|mb| mb.is_finite() && *mb > 0.0)
+                .reduce(f32::max);
+            if let Some(mb) = max_mb {
+                return Some(mb / 1024.0); // Convert MiB to GiB
             }
         }
     }
     None
 }
 
-/// Calculate safe GPU layer count based on VRAM, model file size, and context size
-fn calculate_gpu_layers(
-    model_path: &PathBuf,
+/// Calculate safe GPU layer count based on VRAM, model size, and context size
+fn calculate_gpu_layers_for_size(
+    file_size_gb: f32,
     model_layers: u32,
     vram_gb: f32,
     context_size: u32,
 ) -> u32 {
-    let file_size_gb = std::fs::metadata(model_path)
-        .map(|m| m.len() as f32 / 1024.0 / 1024.0 / 1024.0)
-        .unwrap_or(0.0);
-
-    if file_size_gb == 0.0 {
+    if file_size_gb <= 0.0 || model_layers == 0 {
         eprintln!("⚠️ Could not determine model file size, using conservative default");
         return 0;
     }
 
-    // Heuristic: Estimate KV cache size
-    // 7B models (approx > 2.5GB) usually have 4096 hidden dim -> ~256MB per 1k context
-    // 1B models (approx < 2.5GB) usually have 2048 hidden dim -> ~128MB per 1k context
-    let kv_per_1k_gb = if file_size_gb > 2.5 { 0.25 } else { 0.12 };
-    let total_kv_gb = (context_size as f32 / 1000.0) * kv_per_1k_gb;
+    // Modern GQA / hybrid-attention models (Qwen 3.5, Gemma 3, Llama 3) use far less KV cache
+    // than legacy MHA models:
+    // - 4B-8B class (> 2.5 GiB GGUF): ~60 MiB per 1K context (~1.9 GiB at 32K)
+    // - 1B-3B class (<= 2.5 GiB GGUF): ~35 MiB per 1K context (~1.1 GiB at 32K)
+    let kv_per_1k_gb = if file_size_gb > 2.5 { 0.06 } else { 0.035 };
+    let total_kv_gb = (context_size as f32 / 1024.0) * kv_per_1k_gb;
 
-    // Safety buffer (500MB) for OS/Display
-    let safe_vram = vram_gb - 0.5;
+    // Reserve headroom (768 MiB) for OS/Display and CUDA/Vulkan compute scratch buffers
+    let safe_vram = vram_gb - 0.75;
+    let total_required_gb = file_size_gb + total_kv_gb;
 
     // For debugging
     eprintln!("📊 VRAM Analysis:");
     eprintln!("   • Available: {:.2} GB", vram_gb);
-    eprintln!("   • Safe Limit: {:.2} GB", safe_vram);
+    eprintln!("   • Safe Limit: {:.2} GB", safe_vram.max(0.0));
     eprintln!("   • Model Weights: {:.2} GB", file_size_gb);
     eprintln!(
-        "   • KV Cache ({} ctx): {:.2} GB",
+        "   • Estimated KV Cache ({} ctx): {:.2} GB",
         context_size, total_kv_gb
     );
 
@@ -228,7 +275,15 @@ fn calculate_gpu_layers(
         return 0;
     }
 
-    // Calculate cost per layer
+    if safe_vram >= total_required_gb {
+        eprintln!(
+            "✅ Full GPU offload possible (need ~{:.2} GB <= {:.2} GB safe VRAM, offloading all layers)",
+            total_required_gb, safe_vram
+        );
+        return FULL_GPU_OFFLOAD_LAYERS;
+    }
+
+    // Partial offload: calculate cost per layer
     let weight_per_layer = file_size_gb / model_layers as f32;
     let kv_per_layer = total_kv_gb / model_layers as f32;
     let total_per_layer = weight_per_layer + kv_per_layer;
@@ -243,33 +298,56 @@ fn calculate_gpu_layers(
         kv_per_layer * 1024.0,
         total_per_layer * 1024.0
     );
-
-    if layers < model_layers {
-        eprintln!(
-            "⚠️ Memory constrained. Offloading {}/{} layers ({:.1}%)",
-            layers,
-            model_layers,
-            (layers as f32 / model_layers as f32) * 100.0
-        );
-    } else {
-        eprintln!("✅ Full offload possible ({} layers)", layers);
-    }
+    eprintln!(
+        "⚠️ Memory constrained. Offloading {}/{} layers ({:.1}%)",
+        layers,
+        model_layers,
+        (layers as f32 / model_layers as f32) * 100.0
+    );
 
     layers
 }
 
-/// Get default GPU layer count with smart detection
-fn get_default_gpu_layers(model_path: &PathBuf, context_size: u32) -> u32 {
-    let vram = detect_vram_gb();
-    // TODO: Use actual model metadata instead of heuristics
-    // Heuristic: Estimate total layers based on file size
-    // 7B models (Q4) are ~4.1GB and have ~32-35 layers
-    // 1B models (Q4) are ~1.1GB and have ~20-28 layers
+/// Calculate safe GPU layer count based on VRAM, model file size, and context size
+fn calculate_gpu_layers(
+    model_path: &PathBuf,
+    model_layers: u32,
+    vram_gb: f32,
+    context_size: u32,
+) -> u32 {
     let file_size_gb = std::fs::metadata(model_path)
         .map(|m| m.len() as f32 / 1024.0 / 1024.0 / 1024.0)
         .unwrap_or(0.0);
 
-    let estimated_layers = if file_size_gb > 2.5 { 33 } else { 28 };
+    calculate_gpu_layers_for_size(file_size_gb, model_layers, vram_gb, context_size)
+}
+
+/// Get default GPU layer count with smart detection
+fn get_default_gpu_layers(model_path: &PathBuf, context_size: u32) -> u32 {
+    if let Some(backend) = compiled_gpu_backend() {
+        eprintln!("⚡ GPU backend compiled in: {}", backend);
+    } else {
+        eprintln!("ℹ️ llama-helper compiled without GPU backend (CPU-only); using 0 GPU layers");
+        return 0;
+    }
+
+    if let Ok(raw) = std::env::var("LLAMA_GPU_LAYERS") {
+        if let Ok(override_layers) = raw.trim().parse::<u32>() {
+            eprintln!("🔧 Using LLAMA_GPU_LAYERS override: {}", override_layers);
+            return override_layers;
+        }
+        eprintln!(
+            "⚠️ Ignoring invalid LLAMA_GPU_LAYERS value '{}'; falling back to auto-detection",
+            raw
+        );
+    }
+
+    let vram = detect_vram_gb();
+    let file_size_gb = std::fs::metadata(model_path)
+        .map(|m| m.len() as f32 / 1024.0 / 1024.0 / 1024.0)
+        .unwrap_or(0.0);
+
+    let estimated_layers = if file_size_gb > 2.5 { 36 } else { 28 };
 
     calculate_gpu_layers(model_path, estimated_layers, vram, context_size)
 }
@@ -283,17 +361,23 @@ struct ModelState {
     model: Option<LlamaModel>,
     model_path: Option<PathBuf>,
     context_size: u32,
+    gpu_layers: u32,
     last_activity: Arc<AtomicU64>,
 }
 
 impl ModelState {
     fn new() -> Result<Self> {
         let backend = LlamaBackend::init().context("Failed to init LlamaBackend")?;
+        eprintln!(
+            "🔧 llama-helper backend: {}",
+            compiled_gpu_backend().unwrap_or("CPU-only")
+        );
         Ok(Self {
             backend,
             model: None,
             model_path: None,
             context_size: 2048,
+            gpu_layers: 0,
             last_activity: Arc::new(AtomicU64::new(Self::current_timestamp())),
         })
     }
@@ -339,9 +423,13 @@ impl ModelState {
         self.model = Some(model);
         self.model_path = Some(model_path);
         self.context_size = context_size;
+        self.gpu_layers = gpu_layers;
         self.update_activity();
 
-        eprintln!("✅ Model loaded successfully");
+        eprintln!(
+            "✅ Model loaded successfully (n_gpu_layers={}, n_ctx={})",
+            gpu_layers, context_size
+        );
         Ok(())
     }
 
@@ -364,11 +452,15 @@ impl ModelState {
             })
             .unwrap_or(2);
 
+        let batch_size = self.context_size.min(MAX_PROMPT_BATCH_SIZE).max(1);
+        let ubatch_size = batch_size.min(MAX_UBATCH_SIZE).max(1);
         let ctx_params = LlamaContextParams::default()
             .with_n_ctx(Some(
                 NonZeroU32::new(self.context_size).context("Invalid ctx size")?,
             ))
-            .with_n_batch(self.context_size)
+            .with_n_batch(batch_size)
+            .with_n_ubatch(ubatch_size)
+            .with_offload_kqv(self.gpu_layers > 0)
             .with_n_threads(threads)
             .with_n_threads_batch(threads);
 
@@ -380,24 +472,42 @@ impl ModelState {
             .str_to_token(&prompt, AddBos::Always)
             .with_context(|| "failed to tokenize prompt")?;
 
-        eprintln!("📝 Tokenized prompt: {} tokens", tokens_list.len());
-
-        // Use context size for batch capacity to handle long prompts
-        let batch_size = self.context_size as usize;
-        let mut batch = LlamaBatch::new(batch_size, 1);
-
-        let last_index: i32 = (tokens_list.len() - 1) as i32;
-        for (i, token) in (0_i32..).zip(tokens_list.into_iter()) {
-            let is_last = i == last_index;
-            batch
-                .add(token, i, &[0], is_last)
-                .context("Failed to add token to batch")?;
+        if tokens_list.is_empty() {
+            anyhow::bail!("Tokenized prompt is empty");
+        }
+        if tokens_list.len() > self.context_size as usize {
+            anyhow::bail!(
+                "Prompt length ({} tokens) exceeds context size ({})",
+                tokens_list.len(),
+                self.context_size
+            );
         }
 
-        ctx.decode(&mut batch).context("llama_decode() failed")?;
+        eprintln!(
+            "📝 Tokenized prompt: {} tokens (batch_size={})",
+            tokens_list.len(),
+            batch_size
+        );
+
+        let n_prompt_tokens = tokens_list.len() as i32;
+        let mut batch = LlamaBatch::new(batch_size as usize, 1);
+
+        let last_index = tokens_list.len() - 1;
+        let mut pos: i32 = 0;
+        for chunk in tokens_list.chunks(batch_size as usize) {
+            batch.clear();
+            for (offset, &token) in chunk.iter().enumerate() {
+                let global_index = pos as usize + offset;
+                let is_last = global_index == last_index;
+                batch
+                    .add(token, pos + offset as i32, &[0], is_last)
+                    .context("Failed to add token to batch")?;
+            }
+            ctx.decode(&mut batch).context("llama_decode() failed")?;
+            pos += chunk.len() as i32;
+        }
         let prompt_time = start_time.elapsed();
 
-        let n_prompt_tokens = batch.n_tokens();
         let mut n_cur = n_prompt_tokens;
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let mut output = String::new();
@@ -746,5 +856,23 @@ mod tests {
         assert_eq!(sampling.repeat_penalty, 1.05);
         assert_eq!(sampling.penalty_last_n, 256);
         assert!(sampling.uses_penalties());
+    }
+
+    #[test]
+    fn gpu_layer_calculation_fully_offloads_4b_model_on_8gb_gpu_at_32k_ctx() {
+        let layers = calculate_gpu_layers_for_size(2.55, 32, 7.2, 32768);
+        assert_eq!(layers, FULL_GPU_OFFLOAD_LAYERS);
+    }
+
+    #[test]
+    fn gpu_layer_calculation_partially_offloads_when_vram_is_tight() {
+        let layers = calculate_gpu_layers_for_size(2.55, 32, 4.0, 32768);
+        assert!(layers > 0 && layers < 32, "expected partial offload, got {}", layers);
+    }
+
+    #[test]
+    fn gpu_layer_calculation_returns_zero_when_vram_below_safety_margin() {
+        let layers = calculate_gpu_layers_for_size(2.55, 32, 0.5, 32768);
+        assert_eq!(layers, 0);
     }
 }
