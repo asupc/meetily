@@ -42,9 +42,13 @@ const env = { ...process.env };
 
 if (platform === 'linux' && feature === 'cuda') {
   console.log('🐧 Linux/CUDA detected: Setting CMAKE flags for NVIDIA GPU');
-  env.CMAKE_CUDA_ARCHITECTURES = '75';
+  env.CMAKE_CUDA_ARCHITECTURES = env.CMAKE_CUDA_ARCHITECTURES || '75';
   env.CMAKE_CUDA_STANDARD = '17';
   env.CMAKE_POSITION_INDEPENDENT_CODE = 'ON';
+} else if (platform === 'win32' && feature === 'cuda') {
+  console.log('🪟 Windows/CUDA detected: Setting native CUDA architecture flags');
+  env.CMAKE_CUDA_ARCHITECTURES = env.CMAKE_CUDA_ARCHITECTURES || 'native';
+  env.CUDAARCHS = env.CUDAARCHS || env.CMAKE_CUDA_ARCHITECTURES;
 }
 
 // Build the tauri command

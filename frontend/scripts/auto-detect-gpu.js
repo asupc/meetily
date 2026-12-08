@@ -60,15 +60,13 @@ function detectGPU() {
     // Check for Vulkan
     if (commandExists('vulkaninfo') || (platform === 'win32' && require('fs').existsSync('C:\\VulkanSDK'))) {
       const vulkanSdk = process.env.VULKAN_SDK;
-      const blasInclude = process.env.BLAS_INCLUDE_DIRS;
 
-      if (vulkanSdk && blasInclude) {
-        console.log('🔵 Vulkan detected with all dependencies - using Vulkan acceleration');
+      if (vulkanSdk) {
+        console.log('🔵 Vulkan detected with SDK - using Vulkan acceleration');
         return 'vulkan';
       } else {
-        console.log('⚠️  Vulkan detected but missing dependencies - falling back to CPU');
-        if (!vulkanSdk) console.log('   Missing: VULKAN_SDK environment variable');
-        if (!blasInclude) console.log('   Missing: BLAS_INCLUDE_DIRS environment variable');
+        console.log('⚠️  Vulkan detected but missing SDK - falling back to CPU');
+        console.log('   Missing: VULKAN_SDK environment variable');
         return null;
       }
     }

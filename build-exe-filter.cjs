@@ -37,7 +37,8 @@ async function* withoutWarnings(source) {
     if (pending.length && !isWarning(pending)) yield pending;
 }
 
-const build = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', '.\\build-exe.cmd', '--no-pause'], {
+const forwardedArgs = process.argv.slice(2).filter((arg) => arg !== '--auto');
+const build = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', '.\\build-exe.cmd', '--no-pause', ...forwardedArgs], {
     cwd: __dirname,
     env: { ...process.env, MEETILY_BUILD_EXE_FILTER: '1' },
     stdio: ['inherit', 'pipe', 'pipe'],
