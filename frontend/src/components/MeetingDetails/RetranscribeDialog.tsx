@@ -277,7 +277,7 @@ export function RetranscribeDialog({
               : error
                 ? (hasExistingTranscripts ? '重新转录时发生错误' : '转录时发生错误')
                 : (hasExistingTranscripts
-                  ? '使用不同的语言或模型重新处理音频'
+                  ? '使用不同的语言或模型重新转录该录音，新结果将覆盖当前转录内容'
                   : '选择语言与已下载的语音模型来转录本次录音')}
           </DialogDescription>
         </DialogHeader>
@@ -326,7 +326,7 @@ export function RetranscribeDialog({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                选择用于重新转录的语音模型
+                {hasExistingTranscripts ? '选择用于重新转录的语音模型' : '选择用于转录的语音模型'}
               </p>
             </div>
           )}

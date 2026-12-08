@@ -117,10 +117,16 @@ export default function Home() {
       const result = await recoverMeeting(meetingId);
 
       if (result.success) {
+        const hasAudio = result.audioRecoveryStatus?.status === 'success';
+        const hasTranscripts = (result.transcriptCount ?? 0) > 0;
+        const recoveryDescription = hasTranscripts && hasAudio
+          ? '转录与音频已恢复'
+          : !hasTranscripts && hasAudio
+            ? '音频已恢复，进入会议详情后可选择模型进行转录'
+            : '转录已恢复（无可用音频）';
+
         toast.success('会议已成功恢复！', {
-          description: result.audioRecoveryStatus?.status === 'success'
-            ? '转录与音频已恢复'
-            : '转录已恢复（无可用音频）',
+          description: recoveryDescription,
           action: result.meetingId ? {
             label: '查看会议',
             onClick: () => {
@@ -134,7 +140,7 @@ export default function Home() {
         await refetchMeetings();
 
         // If no more recoverable meetings, clear session flag so dialog can show again
-        if (recoverableMeetings.length === 0) {
+        if (recoverableMeetings.length <= 1) {
           sessionStorage.removeItem('recovery_dialog_shown');
         }
 

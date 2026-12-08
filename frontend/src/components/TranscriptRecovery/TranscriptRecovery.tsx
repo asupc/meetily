@@ -45,12 +45,14 @@ export function TranscriptRecovery({
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
   // Reset selection when dialog opens
   useEffect(() => {
     if (isOpen) {
       setSelectedMeetingId(null);
       setPreviewTranscripts([]);
+      setRecoveryError(null);
     }
   }, [isOpen]);
 
@@ -63,6 +65,7 @@ export function TranscriptRecovery({
 
   const handleMeetingSelect = async (meetingId: string) => {
     setSelectedMeetingId(meetingId);
+    setRecoveryError(null);
     setIsLoadingPreview(true);
 
     try {
@@ -81,13 +84,14 @@ export function TranscriptRecovery({
     if (!selectedMeetingId) return;
 
     setIsRecovering(true);
+    setRecoveryError(null);
     try {
       const result = await onRecover(selectedMeetingId);
       console.log('Recovery successful:', result);
       onClose();
     } catch (error) {
       console.error('Recovery failed:', error);
-      alert('恢复会议失败，请重试。');
+      setRecoveryError(error instanceof Error ? error.message : '恢复会议失败，请重试。');
     } finally {
       setIsRecovering(false);
     }
@@ -114,6 +118,10 @@ export function TranscriptRecovery({
   };
 
   const selectedMeeting = recoverableMeetings.find(m => m.meetingId === selectedMeetingId);
+  const canRecoverSelected = Boolean(
+    selectedMeeting &&
+    (selectedMeeting.folderPath || selectedMeeting.transcriptCount > 0 || previewTranscripts.length > 0)
+  );
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -201,8 +209,13 @@ export function TranscriptRecovery({
                     </div>
                   </div>
 
-                  {/* Transcript Preview */}
+                    {/* Transcript Preview */}
                   <ScrollArea className="flex-1 p-4">
+                    {recoveryError && (
+                      <Alert variant="destructive" className="mb-3">
+                        <AlertDescription>{recoveryError}</AlertDescription>
+                      </Alert>
+                    )}
                     {isLoadingPreview ? (
                       <div className="flex items-center justify-center h-full text-muted-foreground">
                         正在加载预览…
@@ -249,9 +262,15 @@ export function TranscriptRecovery({
                           </p>
                         )}
                       </div>
+                    ) : selectedMeeting.folderPath ? (
+                      <div className="flex flex-col items-center justify-center h-full text-center px-4 gap-2 text-muted-foreground">
+                        <CheckCircle2 className="w-8 h-8 text-green-500" />
+                        <p className="text-sm font-medium text-foreground">暂无转录内容，但检测到可恢复的录音音频</p>
+                        <p className="text-xs">恢复后将合并音频分片并保存会议，可在会议详情页播放音频或选择模型进行转录。</p>
+                      </div>
                     ) : (
                       <div className="flex items-center justify-center h-full text-muted-foreground">
-                        暂无可预览的转录内容
+                        暂无可恢复的转录内容或音频文件
                       </div>
                     )}
                   </ScrollArea>
@@ -292,7 +311,7 @@ export function TranscriptRecovery({
           </Button>
           <Button
             onClick={handleRecover}
-            disabled={!selectedMeetingId || isRecovering || isDeleting}
+            disabled={!selectedMeetingId || !canRecoverSelected || isRecovering || isDeleting}
           >
             {isRecovering ? (
               <>

@@ -25,7 +25,7 @@ export interface UseTranscriptRecoveryReturn {
   isLoading: boolean;
   isRecovering: boolean;
   checkForRecoverableTranscripts: () => Promise<void>;
-  recoverMeeting: (meetingId: string) => Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }>;
+  recoverMeeting: (meetingId: string) => Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string; transcriptCount?: number }>;
   loadMeetingTranscripts: (meetingId: string) => Promise<StoredTranscript[]>;
   deleteRecoverableMeeting: (meetingId: string) => Promise<void>;
 }
@@ -107,7 +107,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   /**
    * Recover a meeting from IndexedDB
    */
-  const recoverMeeting = useCallback(async (meetingId: string): Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }> => {
+  const recoverMeeting = useCallback(async (meetingId: string): Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string; transcriptCount?: number }> => {
     setIsRecovering(true);
     try {
       // 1. Load meeting metadata
@@ -116,15 +116,11 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         throw new Error('未找到会议元数据');
       }
 
-      // 2. Load all transcripts
+      // 2. Load all transcripts (may be empty for audio-only recordings or early crashes)
       const transcripts = await loadMeetingTranscripts(meetingId);
-      if (transcripts.length === 0) {
-        throw new Error('该会议没有转录内容');
-      }
 
       // 3. Check for folder path
       let folderPath = metadata.folderPath;
-
 
       if (!folderPath) {
         // Try to get from backend (might exist if only app crashed, not system)
@@ -161,7 +157,17 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         };
       }
 
-      // 5. Convert StoredTranscripts to the format expected by storageService
+      const hasRecoveredAudio = audioRecoveryStatus?.status === 'success';
+
+      // 5. Require at least transcripts OR recovered audio
+      if (transcripts.length === 0 && !hasRecoveredAudio) {
+        if (audioRecoveryStatus?.status === 'failed') {
+          throw new Error(`该会议没有转录内容，且音频恢复失败：${audioRecoveryStatus.message}`);
+        }
+        throw new Error('该会议没有可恢复的转录内容或音频文件');
+      }
+
+      // 6. Convert StoredTranscripts to the format expected by storageService
       const formattedTranscripts = transcripts.map((t, index) => ({
         id: t.id?.toString() || `${Date.now()}-${index}`,
         text: t.text,
@@ -175,7 +181,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         duration: (t as any).duration,
       }));
 
-      // 6. Save to backend database using existing save utilities
+      // 7. Save to backend database using existing save utilities
       const saveResponse = await storageService.saveMeeting(
         metadata.title,
         formattedTranscripts,
@@ -193,12 +199,11 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         });
       }
 
-      // 7. Mark as saved in IndexedDB
+      // 8. Mark as saved in IndexedDB
       await indexedDBService.markMeetingSaved(meetingId);
 
-
-      // 8. Clean up checkpoint files
-      if (folderPath) {
+      // 9. Clean up checkpoint files only after audio recovery succeeded
+      if (folderPath && hasRecoveredAudio) {
         try {
           await invoke('cleanup_checkpoints', { meetingFolder: folderPath });
         } catch (error) {
@@ -207,13 +212,14 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         }
       }
 
-      // 9. Remove from recoverable list
+      // 10. Remove from recoverable list
       setRecoverableMeetings(prev => prev.filter(m => m.meetingId !== meetingId));
 
       return {
         success: true,
         audioRecoveryStatus,
-        meetingId: savedMeetingId
+        meetingId: savedMeetingId,
+        transcriptCount: formattedTranscripts.length
       };
     } catch (error) {
       console.error('Failed to recover meeting:', error);

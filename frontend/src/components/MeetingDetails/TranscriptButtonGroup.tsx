@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
 import { RetranscribeDialog } from './RetranscribeDialog';
-import { useConfig } from '@/contexts/ConfigContext';
 
 
 interface TranscriptButtonGroupProps {
@@ -28,12 +27,9 @@ export function TranscriptButtonGroup({
   onRefetchTranscripts,
   onOpenRetranscribe,
 }: TranscriptButtonGroupProps) {
-  const { betaFeatures } = useConfig();
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
 
-  const canTranscribeAudio = Boolean(
-    meetingId && meetingFolderPath && (transcriptCount === 0 || betaFeatures.importAndRetranscribe)
-  );
+  const canTranscribeAudio = Boolean(meetingId && meetingFolderPath);
   const hasExistingTranscripts = transcriptCount > 0;
 
   const handleRetranscribeComplete = useCallback(async () => {
@@ -85,11 +81,11 @@ export function TranscriptButtonGroup({
                 setShowRetranscribeDialog(true);
               }
             }}
-            title={hasExistingTranscripts ? '重新转录以增强已录制的音频' : '选择语音模型转录已录制的音频'}
+            title={hasExistingTranscripts ? '重新转录该会议的录音（将覆盖当前转录内容）' : '选择语音模型转录已录制的音频'}
           >
             <RefreshCw className="@[22rem]:mr-2" size={18} />
             <span className="hidden @[22rem]:inline">
-              {hasExistingTranscripts ? '增强' : '模型转录'}
+              {hasExistingTranscripts ? '重新转录' : '模型转录'}
             </span>
           </Button>
         )}
