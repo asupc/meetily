@@ -36,6 +36,9 @@ export interface VirtualizedTranscriptViewProps {
     totalCount?: number;
     loadedCount?: number;
     onLoadMore?: () => void;
+
+    /** Called when user clicks a transcript segment to jump/play audio at its timestamp */
+    onSegmentClick?: (segment: TranscriptSegmentData) => void;
 }
 
 // Threshold for enabling virtualization (below this, use simple rendering)
@@ -67,28 +70,57 @@ function cleanStopWords(text: string): string {
 
 // Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
-    id,
-    timestamp,
+    segment,
     text,
-    confidence,
     isStreaming,
     showConfidence,
+    onSegmentClick,
 }: {
-    id: string;
-    timestamp: number;
+    segment: TranscriptSegmentData;
     text: string;
-    confidence?: number;
     isStreaming: boolean;
     showConfidence: boolean;
+    onSegmentClick?: (segment: TranscriptSegmentData) => void;
 }) {
+    const { id, timestamp, confidence } = segment;
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
+    const isClickable = Boolean(onSegmentClick);
+
+    const handleClick = () => {
+        if (!onSegmentClick) return;
+        const selection = typeof window !== 'undefined' ? window.getSelection?.()?.toString() : '';
+        if (selection && selection.trim().length > 0) {
+            return;
+        }
+        onSegmentClick(segment);
+    };
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (!onSegmentClick) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onSegmentClick(segment);
+        }
+    };
 
     return (
-        <div id={`segment-${id}`} className="mb-3">
+        <div
+            id={`segment-${id}`}
+            className={
+                isClickable
+                    ? "mb-2 rounded-md px-2 py-1 -mx-2 cursor-pointer transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    : "mb-3"
+            }
+            role={isClickable ? "button" : undefined}
+            tabIndex={isClickable ? 0 : undefined}
+            title={isClickable ? "点击跳转到该时间点播放音频" : undefined}
+            onClick={isClickable ? handleClick : undefined}
+            onKeyDown={isClickable ? handleKeyDown : undefined}
+        >
             <div className="flex items-start gap-2">
                 <Tooltip>
-                    <TooltipTrigger>
-                        <span className="text-xs text-muted-foreground mt-1 flex-shrink-0 min-w-[50px]">
+                    <TooltipTrigger asChild>
+                        <span className="text-xs text-muted-foreground mt-1 flex-shrink-0 min-w-[50px] tabular-nums">
                             {formatRecordingTime(timestamp)}
                         </span>
                     </TooltipTrigger>
@@ -127,6 +159,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     totalCount = 0,
     loadedCount = 0,
     onLoadMore,
+    onSegmentClick,
 }) => {
     // Create scroll ref first - shared between virtualizer and auto-scroll hook
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -301,12 +334,11 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                     }}
                                 >
                                     <TranscriptSegment
-                                        id={segment.id}
-                                        timestamp={segment.timestamp}
+                                        segment={segment}
                                         text={getDisplayText(segment)}
-                                        confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        onSegmentClick={!isRecording ? onSegmentClick : undefined}
                                     />
                                 </div>
                             );
@@ -357,12 +389,11 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                     transition={{ duration: 0.15 }}
                                 >
                                     <TranscriptSegment
-                                        id={segment.id}
-                                        timestamp={segment.timestamp}
+                                        segment={segment}
                                         text={getDisplayText(segment)}
-                                        confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        onSegmentClick={!isRecording ? onSegmentClick : undefined}
                                     />
                                 </motion.div>
                             );

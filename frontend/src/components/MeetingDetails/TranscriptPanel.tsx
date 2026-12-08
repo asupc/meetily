@@ -30,6 +30,9 @@ interface TranscriptPanelProps {
   meetingId?: string;
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
+
+  // Audio playback jump callback
+  onSegmentClick?: (segment: TranscriptSegmentData) => void;
 }
 
 export function TranscriptPanel({
@@ -50,6 +53,7 @@ export function TranscriptPanel({
   meetingId,
   meetingFolderPath,
   onRefetchTranscripts,
+  onSegmentClick,
 }: TranscriptPanelProps) {
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
 
@@ -133,6 +137,7 @@ export function TranscriptPanel({
             totalCount={totalCount}
             loadedCount={loadedCount}
             onLoadMore={onLoadMore}
+            onSegmentClick={onSegmentClick}
           />
         )}
       </div>

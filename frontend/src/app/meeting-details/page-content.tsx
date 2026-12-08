@@ -1,11 +1,11 @@
 "use client";
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { MeetingSummary, SummaryProcessResponse } from '@/types';
+import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { AudioPlayer } from '@/components/AudioPlayer';
+import { AudioPlayer, type AudioPlayerHandle } from '@/components/AudioPlayer';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
@@ -180,6 +180,12 @@ export default function PageContent({
     onAutoGenerateComplete,
   ]);
 
+  const audioPlayerRef = useRef<AudioPlayerHandle>(null);
+
+  const handleTranscriptSegmentClick = useCallback((segment: TranscriptSegmentData) => {
+    audioPlayerRef.current?.seekAndPlay(segment.timestamp);
+  }, []);
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -187,7 +193,7 @@ export default function PageContent({
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="flex flex-col h-screen min-w-0 bg-muted"
     >
-      <AudioPlayer meetingId={meeting.id} />
+      <AudioPlayer ref={audioPlayerRef} meetingId={meeting.id} />
       <div className="flex flex-1 min-w-0 overflow-hidden">
         <MeetingDetailsSplitView
           activeTab={activeTab}
@@ -214,6 +220,7 @@ export default function PageContent({
               meetingId={meeting.id}
               meetingFolderPath={meeting.folder_path}
               onRefetchTranscripts={onRefetchTranscripts}
+              onSegmentClick={!isRecording ? handleTranscriptSegmentClick : undefined}
             />
           }
           summary={

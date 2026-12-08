@@ -143,6 +143,8 @@ export const zhCN = {
   'meeting.audioAllowPlayback': '允许播放此录音',
   'meeting.audioReadFailed': '无法读取录音，请检查录音文件是否可访问。',
   'meeting.audioPlaybackFailed': '无法播放录音。文件可能已移动、损坏，或格式不受支持。',
+  'meeting.audioPlaybackSpeed': '播放速度',
+  'meeting.audioPlaybackSpeedNormal': '正常',
   'meeting.enhance': '增强',
   'meeting.copyTranscript': '复制转录',
   'meeting.contextPlaceholder': '为 AI 摘要添加上下文，例如参会人、会议概览、目标等…',
