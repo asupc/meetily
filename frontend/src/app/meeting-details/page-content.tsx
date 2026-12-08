@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { FileText, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -60,6 +61,54 @@ export default function PageContent({
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const isRecording = false;
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
+  const [showTranscriptPane, setShowTranscriptPane] = useState<boolean>(true);
+  const [showSummaryPane, setShowSummaryPane] = useState<boolean>(true);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('meetily.meetingDetails.paneVisibility.v1');
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { transcript?: boolean; summary?: boolean };
+      const nextT = parsed.transcript !== false;
+      const nextS = parsed.summary !== false;
+      if (nextT || nextS) {
+        setShowTranscriptPane(nextT);
+        setShowSummaryPane(nextS);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const updatePaneVisibility = useCallback((nextTranscript: boolean, nextSummary: boolean) => {
+    if (!nextTranscript && !nextSummary) return;
+    setShowTranscriptPane(nextTranscript);
+    setShowSummaryPane(nextSummary);
+    try {
+      localStorage.setItem(
+        'meetily.meetingDetails.paneVisibility.v1',
+        JSON.stringify({ transcript: nextTranscript, summary: nextSummary }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleToggleTranscriptPane = useCallback(() => {
+    if (showTranscriptPane && !showSummaryPane) {
+      updatePaneVisibility(false, true);
+      return;
+    }
+    updatePaneVisibility(!showTranscriptPane, showSummaryPane);
+  }, [showTranscriptPane, showSummaryPane, updatePaneVisibility]);
+
+  const handleToggleSummaryPane = useCallback(() => {
+    if (!showTranscriptPane && showSummaryPane) {
+      updatePaneVisibility(true, false);
+      return;
+    }
+    updatePaneVisibility(showTranscriptPane, !showSummaryPane);
+  }, [showTranscriptPane, showSummaryPane, updatePaneVisibility]);
 
   // Ref to store the modal open function from SummaryGeneratorButtonGroup
   const openModelSettingsRef = useRef<(() => void) | null>(null);
@@ -193,10 +242,47 @@ export default function PageContent({
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="flex flex-col h-screen min-w-0 bg-background"
     >
-      <AudioPlayer ref={audioPlayerRef} meetingId={meeting.id} />
+      <AudioPlayer
+        ref={audioPlayerRef}
+        meetingId={meeting.id}
+        rightSlot={
+          <div className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-muted/80 border border-border">
+            <button
+              type="button"
+              onClick={handleToggleTranscriptPane}
+              aria-pressed={showTranscriptPane}
+              title={showTranscriptPane ? '隐藏转录面板' : '显示转录面板'}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
+                showTranscriptPane
+                  ? 'bg-card text-foreground shadow-xs border border-border'
+                  : 'text-muted-foreground hover:text-foreground border border-transparent'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>转录</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleSummaryPane}
+              aria-pressed={showSummaryPane}
+              title={showSummaryPane ? '隐藏摘要面板' : '显示摘要面板'}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
+                showSummaryPane
+                  ? 'bg-card text-foreground shadow-xs border border-border'
+                  : 'text-muted-foreground hover:text-foreground border border-transparent'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI 摘要</span>
+            </button>
+          </div>
+        }
+      />
       <div className="flex flex-1 min-w-0 overflow-hidden">
         <MeetingDetailsSplitView
           activeTab={activeTab}
+          showTranscript={showTranscriptPane}
+          showSummary={showSummaryPane}
           onTabChange={(tab) => {
             manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
             setActiveTab(tab);

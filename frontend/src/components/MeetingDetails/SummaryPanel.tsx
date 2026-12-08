@@ -294,7 +294,7 @@ export function SummaryPanel({
         />
       ) : (
         <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0 custom-scrollbar">
-          <div className="px-6 py-6 w-full max-w-3xl mx-auto">
+          <div className="px-5 py-5 w-full">
             <BlockNoteSummaryView
               ref={summaryRef}
               summaryData={aiSummary}

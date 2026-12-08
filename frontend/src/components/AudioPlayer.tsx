@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { Check, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -141,6 +141,7 @@ export interface AudioPlayerHandle {
 
 export interface AudioPlayerProps {
   meetingId: string;
+  rightSlot?: ReactNode;
 }
 
 function clampSeekTime(seconds: number, duration?: number): number {
@@ -152,7 +153,7 @@ function clampSeekTime(seconds: number, duration?: number): number {
 }
 
 export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function AudioPlayer(
-  { meetingId },
+  { meetingId, rightSlot },
   ref,
 ) {
   const [state, setState] = useState<PlayerState>('loading');
@@ -467,6 +468,11 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
         }}>
           {t('meeting.audioAllowPlayback')}
         </Button>
+      )}
+      {rightSlot && (
+        <div className="ml-auto flex items-center shrink-0">
+          {rightSlot}
+        </div>
       )}
     </section>
   );

@@ -39,6 +39,8 @@ interface MeetingDetailsSplitViewProps {
   summary: ReactNode;
   activeTab: MeetingDetailsTab;
   onTabChange: (tab: MeetingDetailsTab) => void;
+  showTranscript?: boolean;
+  showSummary?: boolean;
 }
 
 export function MeetingDetailsSplitView({
@@ -46,12 +48,18 @@ export function MeetingDetailsSplitView({
   summary,
   activeTab,
   onTabChange,
+  showTranscript = true,
+  showSummary = true,
 }: MeetingDetailsSplitViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
   const [isDesktop, setIsDesktop] = useState(true);
   const dragging = useRef(false);
   const clampRatio = (value: number) => Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));
+
+  const effectiveShowTranscript = showTranscript || !showSummary;
+  const effectiveShowSummary = showSummary;
+  const bothVisible = effectiveShowTranscript && effectiveShowSummary;
 
   useEffect(() => {
     setRatio(readStoredRatio());
@@ -141,30 +149,44 @@ export function MeetingDetailsSplitView({
         <TabsContent
           value="transcript"
           forceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:w-[var(--transcript-pane-width)] md:flex-none md:data-[state=inactive]:flex"
+          className={
+            effectiveShowTranscript
+              ? `mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden ${
+                  bothVisible
+                    ? 'md:w-[var(--transcript-pane-width)] md:flex-none md:data-[state=inactive]:flex'
+                    : 'md:w-full md:flex-1 md:data-[state=inactive]:flex'
+                }`
+              : 'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:hidden'
+          }
           {...transcriptPanelProps}
         >
           {transcript}
         </TabsContent>
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-valuenow={Math.round(ratio * 100)}
-          aria-valuemin={Math.round(MIN_RATIO * 100)}
-          aria-valuemax={Math.round(MAX_RATIO * 100)}
-          aria-valuetext={`Transcript panel ${Math.round(ratio * 100)} percent`}
-          aria-label="调整转录与摘要面板大小"
-          tabIndex={0}
-          className="group relative z-10 hidden w-2 flex-shrink-0 cursor-col-resize items-center justify-center bg-background border-l border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset md:flex"
-          onPointerDown={onPointerDown}
-          onKeyDown={onSeparatorKeyDown}
-        >
-          <div className="h-9 w-0.5 rounded-full bg-muted-foreground/35 transition-all duration-150 ease-out group-hover:h-14 group-hover:w-1 group-hover:bg-blue-500 group-active:h-14 group-active:w-1 group-active:bg-blue-600" />
-        </div>
+        {bothVisible && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-valuenow={Math.round(ratio * 100)}
+            aria-valuemin={Math.round(MIN_RATIO * 100)}
+            aria-valuemax={Math.round(MAX_RATIO * 100)}
+            aria-valuetext={`Transcript panel ${Math.round(ratio * 100)} percent`}
+            aria-label="调整转录与摘要面板大小"
+            tabIndex={0}
+            className="group relative z-10 hidden w-2 flex-shrink-0 cursor-col-resize items-center justify-center bg-background border-l border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset md:flex"
+            onPointerDown={onPointerDown}
+            onKeyDown={onSeparatorKeyDown}
+          >
+            <div className="h-9 w-0.5 rounded-full bg-muted-foreground/35 transition-all duration-150 ease-out group-hover:h-14 group-hover:w-1 group-hover:bg-blue-500 group-active:h-14 group-active:w-1 group-active:bg-blue-600" />
+          </div>
+        )}
         <TabsContent
           value="summary"
           forceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:data-[state=inactive]:flex"
+          className={
+            effectiveShowSummary
+              ? 'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:data-[state=inactive]:flex'
+              : 'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:hidden'
+          }
           {...summaryPanelProps}
         >
           {summary}

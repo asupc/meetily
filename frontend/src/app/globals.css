@@ -223,7 +223,7 @@
     scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
   }
 
-  /* BlockNote Editor - Override fixed dimensions for responsive layout */
+  /* BlockNote Editor - Override fixed dimensions and wide side padding for adaptive layout */
   .bn-container {
     width: 100% !important;
     max-width: none !important;
@@ -233,12 +233,20 @@
   .bn-editor {
     width: 100% !important;
     max-width: none !important;
+    padding-inline: 16px !important;
     overflow: visible !important;
   }
 
-  /* Disable internal scrolling - let parent handle all scrolling */
-  .ProseMirror {
+  .bn-editor .ProseMirror {
+    width: 100% !important;
+    max-width: none !important;
+    padding-inline: 0 !important;
     overflow: visible !important;
+  }
+
+  .bn-editor table {
+    width: 100% !important;
+    table-layout: auto;
   }
 
   /* Ensure BlockNote content area is responsive */
