@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use log::{info, warn, error};
 use super::encode::encode_single_audio;
@@ -164,7 +164,7 @@ impl IncrementalAudioSaver {
 
             // Use absolute path for FFmpeg (required for safe mode)
             let abs_path = checkpoint_path.canonicalize()?;
-            list_content.push_str(&format!("file '{}'\n", abs_path.display()));
+            list_content.push_str(&format!("file '{}'\n", escape_ffmpeg_concat_path(&abs_path)));
         }
 
         std::fs::write(&list_file, list_content)?;
@@ -234,6 +234,77 @@ pub struct AudioRecoveryStatus {
     pub message: String,
 }
 
+fn escape_ffmpeg_concat_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\'', "'\\''")
+}
+
+fn has_non_empty_merged_audio(folder: &Path) -> bool {
+    let audio_path = folder.join("audio.mp4");
+    std::fs::metadata(&audio_path)
+        .map(|meta| meta.is_file() && meta.len() > 0)
+        .unwrap_or(false)
+}
+
+fn update_metadata_after_recovery(folder: &Path, estimated_duration_seconds: Option<f64>) {
+    let metadata_path = folder.join("metadata.json");
+    if !metadata_path.is_file() {
+        return;
+    }
+
+    let raw = match std::fs::read_to_string(&metadata_path) {
+        Ok(content) => content,
+        Err(e) => {
+            warn!("Failed to read metadata.json during audio recovery: {}", e);
+            return;
+        }
+    };
+
+    let mut value: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            warn!("Failed to parse metadata.json during audio recovery: {}", e);
+            return;
+        }
+    };
+
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("status".to_string(), serde_json::json!("completed"));
+        if obj.get("completed_at").map_or(true, |v| v.is_null()) {
+            obj.insert(
+                "completed_at".to_string(),
+                serde_json::json!(chrono::Utc::now().to_rfc3339()),
+            );
+        }
+        if let Some(duration) = estimated_duration_seconds {
+            if duration > 0.0 && obj.get("duration_seconds").map_or(true, |v| v.is_null()) {
+                obj.insert("duration_seconds".to_string(), serde_json::json!(duration));
+            }
+        }
+        if obj
+            .get("audio_file")
+            .and_then(|v| v.as_str())
+            .map_or(true, |s| s.is_empty())
+        {
+            obj.insert("audio_file".to_string(), serde_json::json!("audio.mp4"));
+        }
+    }
+
+    let serialized = match serde_json::to_string_pretty(&value) {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("Failed to serialize metadata.json during audio recovery: {}", e);
+            return;
+        }
+    };
+
+    let temp_path = folder.join(".metadata.json.tmp");
+    if let Err(e) = std::fs::write(&temp_path, serialized)
+        .and_then(|_| std::fs::rename(&temp_path, &metadata_path))
+    {
+        warn!("Failed to update metadata.json after audio recovery: {}", e);
+    }
+}
+
 /// Recover audio from checkpoint files
 /// This is called by the transcript recovery system to merge audio chunks after a crash
 #[tauri::command]
@@ -245,36 +316,63 @@ pub async fn recover_audio_from_checkpoints(
 
     let folder_path = PathBuf::from(&meeting_folder);
     let checkpoints_dir = folder_path.join(".checkpoints");
+    let output_path = folder_path.join("audio.mp4");
+    let output_path_str = output_path
+        .to_str()
+        .ok_or("Invalid output path")?
+        .to_string();
 
-    // Check if checkpoints directory exists
-    if !checkpoints_dir.exists() {
-        info!("No checkpoints directory found");
+    // Scan for non-empty checkpoint files if checkpoints directory exists
+    let mut checkpoint_files: Vec<_> = if checkpoints_dir.exists() {
+        let mut skipped_empty = 0u32;
+        let files: Vec<_> = std::fs::read_dir(&checkpoints_dir)
+            .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) != Some("mp4") {
+                    return false;
+                }
+                match entry.metadata() {
+                    Ok(meta) if meta.is_file() && meta.len() > 0 => true,
+                    _ => {
+                        skipped_empty += 1;
+                        false
+                    }
+                }
+            })
+            .collect();
+        if skipped_empty > 0 {
+            warn!(
+                "Skipped {} empty/unreadable audio checkpoint file(s) during recovery",
+                skipped_empty
+            );
+        }
+        files
+    } else {
+        Vec::new()
+    };
+
+    if checkpoint_files.is_empty() {
+        if has_non_empty_merged_audio(&folder_path) {
+            info!("No audio checkpoints found, using existing merged audio.mp4");
+            update_metadata_after_recovery(&folder_path, None);
+            return Ok(AudioRecoveryStatus {
+                status: "success".to_string(),
+                chunk_count: 0,
+                estimated_duration_seconds: 0.0,
+                audio_file_path: Some(output_path_str),
+                message: "Recovered existing audio file".to_string(),
+            });
+        }
+
+        info!("No audio checkpoints or merged audio found");
         return Ok(AudioRecoveryStatus {
             status: "none".to_string(),
             chunk_count: 0,
             estimated_duration_seconds: 0.0,
             audio_file_path: None,
             message: "No audio checkpoints found".to_string(),
-        });
-    }
-
-    // Scan for checkpoint files
-    let mut checkpoint_files: Vec<_> = std::fs::read_dir(&checkpoints_dir)
-        .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry.path().extension().and_then(|s| s.to_str()) == Some("mp4")
-        })
-        .collect();
-
-    if checkpoint_files.is_empty() {
-        info!("No checkpoint files found");
-        return Ok(AudioRecoveryStatus {
-            status: "none".to_string(),
-            chunk_count: 0,
-            estimated_duration_seconds: 0.0,
-            audio_file_path: None,
-            message: "No audio checkpoint files found".to_string(),
         });
     }
 
@@ -293,17 +391,11 @@ pub async fn recover_audio_from_checkpoints(
     for entry in &checkpoint_files {
         let path = entry.path().canonicalize()
             .map_err(|e| format!("Failed to canonicalize path: {}", e))?;
-        concat_content.push_str(&format!("file '{}'\n", path.display()));
+        concat_content.push_str(&format!("file '{}'\n", escape_ffmpeg_concat_path(&path)));
     }
 
     std::fs::write(&concat_file_path, concat_content)
         .map_err(|e| format!("Failed to write concat file: {}", e))?;
-
-    // Run FFmpeg to merge chunks
-    let output_path = folder_path.join("audio.mp4");
-    let output_path_str = output_path.to_str()
-        .ok_or("Invalid output path")?
-        .to_string();
 
     let ffmpeg_path = find_ffmpeg_path()
         .ok_or_else(|| "FFmpeg not found. Please install FFmpeg to recover audio.".to_string())?;
@@ -331,9 +423,11 @@ pub async fn recover_audio_from_checkpoints(
     let ffmpeg_result = command.output();
 
     match ffmpeg_result {
-        Ok(output) if output.status.success() => {
+        Ok(output) if output.status.success() && has_non_empty_merged_audio(&folder_path) => {
             // Clean up concat file
             let _ = std::fs::remove_file(concat_file_path);
+
+            update_metadata_after_recovery(&folder_path, Some(estimated_duration));
 
             info!("Successfully recovered audio from {} checkpoints", chunk_count);
 
@@ -346,6 +440,7 @@ pub async fn recover_audio_from_checkpoints(
             })
         }
         Ok(output) => {
+            let _ = std::fs::remove_file(concat_file_path);
             let error = String::from_utf8_lossy(&output.stderr);
             error!("FFmpeg recovery failed");
             Ok(AudioRecoveryStatus {
@@ -357,6 +452,7 @@ pub async fn recover_audio_from_checkpoints(
             })
         }
         Err(e) => {
+            let _ = std::fs::remove_file(concat_file_path);
             error!("Failed to run FFmpeg");
             Ok(AudioRecoveryStatus {
                 status: "failed".to_string(),
@@ -389,27 +485,30 @@ pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Check if a meeting folder has audio checkpoint files
-/// Returns true if .checkpoints/ directory exists and contains .mp4 files
+/// Check if a meeting folder has recoverable audio (non-empty checkpoint .mp4 files or an existing audio.mp4)
 #[tauri::command]
 pub async fn has_audio_checkpoints(meeting_folder: String) -> Result<bool, String> {
     let folder_path = PathBuf::from(&meeting_folder);
     let checkpoints_dir = folder_path.join(".checkpoints");
 
-    // Check if checkpoints directory exists
-    if !checkpoints_dir.exists() {
-        return Ok(false);
+    if checkpoints_dir.exists() {
+        let has_mp4_files = std::fs::read_dir(&checkpoints_dir)
+            .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
+            .filter_map(|entry| entry.ok())
+            .any(|entry| {
+                entry.path().extension().and_then(|s| s.to_str()) == Some("mp4")
+                    && entry
+                        .metadata()
+                        .map(|meta| meta.is_file() && meta.len() > 0)
+                        .unwrap_or(false)
+            });
+
+        if has_mp4_files {
+            return Ok(true);
+        }
     }
 
-    // Scan for .mp4 checkpoint files
-    let has_mp4_files = std::fs::read_dir(&checkpoints_dir)
-        .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
-        .filter_map(|entry| entry.ok())
-        .any(|entry| {
-            entry.path().extension().and_then(|s| s.to_str()) == Some("mp4")
-        });
-
-    Ok(has_mp4_files)
+    Ok(has_non_empty_merged_audio(&folder_path))
 }
 
 #[cfg(test)]
@@ -470,5 +569,84 @@ mod tests {
         let result = saver.finalize().await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("No audio checkpoints"));
+    }
+
+    #[tokio::test]
+    async fn test_has_audio_checkpoints_recognizes_existing_merged_audio_and_ignores_empty_chunks() {
+        let temp_dir = tempdir().unwrap();
+        let meeting_folder = temp_dir.path().join("Recovered_Audio_Test");
+        let checkpoints_dir = meeting_folder.join(".checkpoints");
+        std::fs::create_dir_all(&checkpoints_dir).unwrap();
+
+        // A 0-byte truncated checkpoint should not count as valid audio
+        std::fs::write(checkpoints_dir.join("audio_chunk_000.mp4"), b"").unwrap();
+        assert!(!has_audio_checkpoints(meeting_folder.to_string_lossy().to_string())
+            .await
+            .unwrap());
+
+        // An existing non-empty merged audio.mp4 should count as recoverable audio
+        std::fs::write(meeting_folder.join("audio.mp4"), b"fake-mp4-bytes").unwrap();
+        assert!(has_audio_checkpoints(meeting_folder.to_string_lossy().to_string())
+            .await
+            .unwrap());
+
+        let status = recover_audio_from_checkpoints(
+            meeting_folder.to_string_lossy().to_string(),
+            48000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status.status, "success");
+        assert!(status.audio_file_path.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_recover_audio_updates_metadata_after_checkpoint_merge() {
+        let temp_dir = tempdir().unwrap();
+        let meeting_folder = temp_dir.path().join("Crash_Recovery_Test");
+        std::fs::create_dir_all(meeting_folder.join(".checkpoints")).unwrap();
+        std::fs::write(
+            meeting_folder.join("metadata.json"),
+            r#"{"version":"1.0","status":"recording","completed_at":null,"duration_seconds":null,"audio_file":"audio.mp4"}"#,
+        )
+        .unwrap();
+
+        let mut saver = IncrementalAudioSaver::new(meeting_folder.clone(), 48000).unwrap();
+        for i in 0..60 {
+            let chunk = AudioChunk {
+                data: vec![0.1f32; 24000],
+                sample_rate: 48000,
+                timestamp: i as f64 * 0.5,
+                chunk_id: i as u64,
+                device_type: DeviceType::Microphone,
+            };
+            saver.add_chunk(chunk).unwrap();
+        }
+        assert_eq!(saver.checkpoint_count, 1);
+
+        // Simulate a 0-byte truncated trailing chunk written right at power loss
+        std::fs::write(
+            meeting_folder.join(".checkpoints").join("audio_chunk_001.mp4"),
+            b"",
+        )
+        .unwrap();
+
+        let status = recover_audio_from_checkpoints(
+            meeting_folder.to_string_lossy().to_string(),
+            48000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status.status, "success");
+        assert_eq!(status.chunk_count, 1);
+        assert!(meeting_folder.join("audio.mp4").exists());
+
+        let updated_meta: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(meeting_folder.join("metadata.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated_meta["status"], "completed");
+        assert!(updated_meta["completed_at"].is_string());
+        assert_eq!(updated_meta["duration_seconds"], 30.0);
     }
 }
