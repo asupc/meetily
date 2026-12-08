@@ -65,9 +65,16 @@ pub fn whisper_context_acceleration_for(
 ) -> WhisperContextAcceleration {
     let use_gpu = !matches!(compiled_backend, WhisperCompiledBackend::Cpu);
     let fast_tier = matches!(performance_tier, PerformanceTier::High | PerformanceTier::Ultra);
+    // Keep Flash Attention disabled on CUDA: in whisper-rs 0.13.2 (whisper.cpp),
+    // CUDA Flash Attention degrades accuracy and triggers hallucination collapses
+    // on quantized large-v3 models and newer CUDA architectures (e.g., Blackwell).
+    // Standard cuBLAS CUDA attention stays fast and numerically stable.
     let flash_attn = match compiled_backend {
-        WhisperCompiledBackend::Metal | WhisperCompiledBackend::Cuda => fast_tier,
-        WhisperCompiledBackend::Vulkan | WhisperCompiledBackend::HipBlas | WhisperCompiledBackend::Cpu => false,
+        WhisperCompiledBackend::Metal => fast_tier,
+        WhisperCompiledBackend::Cuda
+        | WhisperCompiledBackend::Vulkan
+        | WhisperCompiledBackend::HipBlas
+        | WhisperCompiledBackend::Cpu => false,
     };
 
     WhisperContextAcceleration {
@@ -110,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn acceleration_cuda_backend_enables_flash_attention_for_fast_tiers() {
+    fn acceleration_cuda_backend_keeps_gpu_and_disables_flash_attention_for_stability() {
         let high = whisper_context_acceleration_for(
             WhisperCompiledBackend::Cuda,
             GpuType::Cuda,
@@ -123,9 +130,20 @@ mod tests {
         );
 
         assert!(high.use_gpu);
-        assert!(high.flash_attn);
+        assert!(!high.flash_attn);
         assert!(ultra.use_gpu);
-        assert!(ultra.flash_attn);
+        assert!(!ultra.flash_attn);
+    }
+
+    #[test]
+    fn acceleration_metal_backend_enables_flash_attention_for_fast_tiers() {
+        let high = whisper_context_acceleration_for(
+            WhisperCompiledBackend::Metal,
+            GpuType::Metal,
+            PerformanceTier::High,
+        );
+        assert!(high.use_gpu);
+        assert!(high.flash_attn);
     }
 
     #[test]

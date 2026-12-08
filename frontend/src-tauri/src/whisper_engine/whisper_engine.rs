@@ -254,15 +254,27 @@ fn join_segment_text(result: &mut String, segment: &str) {
     result.push_str(cleaned_text);
 }
 
+const SHORT_CHUNK_NO_TIMESTAMPS_SAMPLES: usize = 24_000; // 1.5s at 16kHz
+
+fn should_prefer_no_timestamps(sample_count: usize) -> bool {
+    sample_count < SHORT_CHUNK_NO_TIMESTAMPS_SAMPLES
+}
+
 fn build_whisper_params<'a>(
     beam_size: i32,
     language_code: Option<&'a str>,
     should_translate: bool,
+    no_timestamps: bool,
+    n_threads: Option<usize>,
 ) -> FullParams<'a, 'static> {
     let mut params = FullParams::new(SamplingStrategy::BeamSearch {
         beam_size,
         patience: 1.0,
     });
+
+    if let Some(threads) = n_threads {
+        params.set_n_threads(threads.clamp(1, 16) as i32);
+    }
 
     params.set_language(language_code);
     params.set_translate(should_translate);
@@ -273,11 +285,11 @@ fn build_whisper_params<'a>(
     // 禁止跨 30s 窗口携带前文上下文，避免单次幻觉在后续窗口滚雪球式复读
     params.set_no_context(true);
 
-    // CRITICAL: Disable timestamp tokens to prevent whisper.cpp chunking heuristics
-    // The "single timestamp ending - skip entire chunk" optimization incorrectly discards
-    // complete, valid transcriptions. Disabling timestamps forces whisper to return ALL text.
-    params.set_no_timestamps(true);
-    params.set_token_timestamps(true);
+    // 常规片段（>=1.5s）启用时间戳解码，避免多说话人或带停顿语句提前以 <|endoftext|> 截断；
+    // 极短片段或时间戳解码返回空结果时由调用方回退到 no_timestamps=true，防止单时间戳跳过。
+    // 同时关闭未使用的 token_timestamps，避免额外的跨注意力权重计算与潜在精度退化。
+    params.set_no_timestamps(no_timestamps);
+    params.set_token_timestamps(false);
 
     // PERFORMANCE: Disable ALL whisper.cpp internal printing
     params.set_print_special(false);
@@ -299,6 +311,100 @@ fn build_whisper_params<'a>(
     params.set_single_segment(false);
 
     params
+}
+
+/// Decode a chunk with Whisper, extracting cleaned text and real average token probability.
+fn run_whisper_decode(
+    ctx: &WhisperContext,
+    audio_data: &[f32],
+    beam_size: i32,
+    language_code: Option<&str>,
+    should_translate: bool,
+    no_timestamps: bool,
+    n_threads: Option<usize>,
+) -> Result<(String, f32)> {
+    let params = build_whisper_params(
+        beam_size,
+        language_code,
+        should_translate,
+        no_timestamps,
+        n_threads,
+    );
+
+    let mut state = ctx.create_state()?;
+    state.full(params, audio_data)?;
+    let num_segments = state.full_n_segments()?;
+    let eot_token = ctx.token_eot();
+
+    let mut result = String::new();
+    let mut prob_sum = 0.0f32;
+    let mut token_count = 0usize;
+
+    for i in 0..num_segments {
+        let segment_text = match state.full_get_segment_text_lossy(i) {
+            Ok(text) => text,
+            Err(_) => continue,
+        };
+        join_segment_text(&mut result, &segment_text);
+
+        if let Ok(n_tokens) = state.full_n_tokens(i) {
+            for j in 0..n_tokens {
+                if let Ok(token_data) = state.full_get_token_data(i, j) {
+                    if token_data.id < eot_token {
+                        prob_sum += token_data.p;
+                        token_count += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let cleaned = WhisperEngine::clean_repetitive_text(result.trim());
+    let confidence = if cleaned.is_empty() {
+        0.0
+    } else if token_count > 0 {
+        (prob_sum / token_count as f32).clamp(0.0, 1.0)
+    } else {
+        ((cleaned.len() as f32 / 100.0).min(0.9) + 0.1).clamp(0.0, 1.0)
+    };
+
+    Ok((cleaned, confidence))
+}
+
+fn decode_with_timestamp_fallback(
+    ctx: &WhisperContext,
+    audio_data: &[f32],
+    beam_size: i32,
+    language_code: Option<&str>,
+    should_translate: bool,
+    n_threads: Option<usize>,
+) -> Result<(String, f32)> {
+    let prefer_no_ts = should_prefer_no_timestamps(audio_data.len());
+    let (text, confidence) = run_whisper_decode(
+        ctx,
+        audio_data,
+        beam_size,
+        language_code,
+        should_translate,
+        prefer_no_ts,
+        n_threads,
+    )?;
+
+    // If timestamped decoding skipped a chunk via whisper.cpp's single-timestamp heuristic,
+    // retry once with no_timestamps=true so valid speech is never silently dropped.
+    if !prefer_no_ts && text.is_empty() {
+        return run_whisper_decode(
+            ctx,
+            audio_data,
+            beam_size,
+            language_code,
+            should_translate,
+            true,
+            n_threads,
+        );
+    }
+
+    Ok((text, confidence))
 }
 
 pub struct WhisperEngine {
@@ -1000,62 +1106,15 @@ impl WhisperEngine {
             Some("auto-translate") => (None, true),
             Some(lang) => (Some(lang), false),
         };
-        let params = build_whisper_params(
+
+        let (cleaned_result, avg_confidence) = decode_with_timestamp_fallback(
+            ctx,
+            &audio_data,
             adaptive_config.beam_size as i32,
             language_code,
             should_translate,
-        );
-
-        // Set thread count based on hardware (if supported by whisper.cpp)
-        if let Some(_max_threads) = adaptive_config.max_threads {
-            // Note: whisper.cpp may or may not expose thread control through params
-            // Removed debug log to reduce I/O overhead in transcription hot path
-        }
-
-        // PERFORMANCE: Suppress verbose C library logs during transcription
-        // This hides whisper_full_with_state debug logs and beam search details
-        let (num_segments, state) = {
-            // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
-
-            let mut state = ctx.create_state()?;
-            state.full(params, &audio_data)?;
-            let num_segments = state.full_n_segments();
-
-            (num_segments, state)
-            // Suppressor dropped here, stderr restored
-        };
-        let mut result = String::new();
-        let mut total_confidence = 0.0;
-        let mut segment_count = 0;
-
-        let num_segments = num_segments?;
-        for i in 0..num_segments {
-            let segment_text = match state.full_get_segment_text_lossy(i) {
-                Ok(text) => text,
-                Err(_) => continue,
-            };
-
-            // Calculate confidence based on segment length and duration (simplified approach)
-            let segment_length = segment_text.len() as f32;
-            let segment_confidence = if segment_length > 0.0 {
-                (segment_length / 100.0).min(0.9) + 0.1 // 0.1 to 1.0 confidence based on text length
-            } else {
-                0.1
-            };
-            total_confidence += segment_confidence;
-            segment_count += 1;
-
-            join_segment_text(&mut result, &segment_text);
-        }
-
-        let final_result = result.trim().to_string();
-        let cleaned_result = Self::clean_repetitive_text(&final_result);
-
-        let avg_confidence = if segment_count > 0 && !cleaned_result.is_empty() {
-            total_confidence / segment_count as f32
-        } else {
-            0.0
-        };
+            adaptive_config.max_threads,
+        )?;
 
         Ok((cleaned_result, avg_confidence, is_partial))
     }
@@ -1081,26 +1140,17 @@ impl WhisperEngine {
             Some("auto-translate") => (None, true),
             Some(lang) => (Some(lang), false),
         };
-        let params = build_whisper_params(
+
+        let (cleaned_result, _) = decode_with_timestamp_fallback(
+            ctx,
+            &audio_data,
             adaptive_config.beam_size as i32,
             language_code,
             should_translate,
-        );
+            adaptive_config.max_threads,
+        )?;
 
-        let mut state = ctx.create_state()?;
-        state.full(params, &audio_data)?;
-        let num_segments = state.full_n_segments()?;
-        let mut result = String::new();
-
-        for i in 0..num_segments {
-            let segment_text = match state.full_get_segment_text_lossy(i) {
-                Ok(text) => text,
-                Err(_) => continue,
-            };
-            join_segment_text(&mut result, &segment_text);
-        }
-
-        Ok(Self::clean_repetitive_text(result.trim()))
+        Ok(cleaned_result)
     }
     
     pub async fn get_models_directory(&self) -> PathBuf {
@@ -2748,5 +2798,13 @@ mod tests {
         join_segment_text(&mut mixed, "hello");
         join_segment_text(&mut mixed, "world");
         assert_eq!(mixed, "hello world");
+    }
+
+    #[test]
+    fn short_chunks_prefer_no_timestamps_while_normal_segments_use_timestamps() {
+        assert!(should_prefer_no_timestamps(8_000)); // 0.5s
+        assert!(should_prefer_no_timestamps(23_999)); // <1.5s
+        assert!(!should_prefer_no_timestamps(24_000)); // 1.5s
+        assert!(!should_prefer_no_timestamps(80_000)); // 5.0s
     }
 }
