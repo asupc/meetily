@@ -182,16 +182,123 @@ fn is_retryable_http_status(status: reqwest::StatusCode) -> bool {
 }
 
 
-/// 中文转写的引导提示：中文为主，专有名词/专业术语保留英文。
-const CHINESE_TRANSCRIPTION_PROMPT: &str =
-    "以下是普通话会议内容。请用简体中文转写，专有名词和专业术语可以保留英文。";
+/// Whisper 的 `initial_prompt` 属于解码器前文上下文（`<|startofprev|>`），并非 LLM 指令。
+/// 当前 `whisper-rs 0.13.2` 绑定的 `whisper.cpp` 未启用 `token_nosp` 静音抑制，
+/// 若注入中文指令提示（例如“请用简体中文转写……”），在静音或低信噪比片段中会直接触发
+/// 提示词泄漏与循环复读（如“请用简体中文语。”、“请用文字写写。”等），因此这里不注入指令式 prompt。
+fn initial_prompt_for_language(_language_code: Option<&str>) -> Option<&'static str> {
+    None
+}
 
-/// 为中文目标语言选择 initial prompt；其他语言不注入。
-fn initial_prompt_for_language(language_code: Option<&str>) -> Option<&'static str> {
-    match language_code {
-        Some("zh") | Some("zh-cn") | Some("zh-CN") => Some(CHINESE_TRANSCRIPTION_PROMPT),
-        _ => None,
+const MIN_TRANSCRIPTION_SAMPLES: usize = 1600; // 100ms at 16kHz
+const SILENCE_RMS_THRESHOLD: f32 = 0.002;
+const SILENCE_PEAK_THRESHOLD: f32 = 0.015;
+
+/// 保守拦截纯静音或极低底噪片段，避免在 `whisper.cpp` 无 `no_speech` 抑制时触发幻觉解码。
+fn is_silence_or_near_silence(samples: &[f32]) -> bool {
+    if samples.len() < MIN_TRANSCRIPTION_SAMPLES {
+        return true;
     }
+
+    let mut sum_sq = 0.0f64;
+    let mut peak = 0.0f32;
+    for &sample in samples {
+        let abs = sample.abs();
+        if abs > peak {
+            peak = abs;
+        }
+        sum_sq += (sample as f64) * (sample as f64);
+    }
+
+    let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
+    rms < SILENCE_RMS_THRESHOLD && peak < SILENCE_PEAK_THRESHOLD
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x4E00..=0x9FFF
+            | 0x3400..=0x4DBF
+            | 0xF900..=0xFAFF
+            | 0x3040..=0x30FF
+            | 0xAC00..=0xD7AF
+    )
+}
+
+fn is_clause_separator(ch: char) -> bool {
+    matches!(
+        ch,
+        '。' | '！' | '？' | '；' | '，' | '、' | '.' | '!' | '?' | ';' | ',' | '\n'
+    )
+}
+
+fn normalize_for_hallucination_check(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_whitespace() && !is_clause_separator(*ch) && !matches!(ch, '…' | '—' | '-' | '·' | '"' | '\'' | '“' | '”' | '‘' | '’' | '（' | '）' | '(' | ')' | '[' | ']' | '【' | '】'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn join_segment_text(result: &mut String, segment: &str) {
+    let cleaned_text = segment.trim();
+    if cleaned_text.is_empty() {
+        return;
+    }
+    if !result.is_empty() {
+        let prev_is_cjk = result.chars().next_back().is_some_and(is_cjk_char);
+        let next_is_cjk = cleaned_text.chars().next().is_some_and(is_cjk_char);
+        if !(prev_is_cjk && next_is_cjk) {
+            result.push(' ');
+        }
+    }
+    result.push_str(cleaned_text);
+}
+
+fn build_whisper_params<'a>(
+    beam_size: i32,
+    language_code: Option<&'a str>,
+    should_translate: bool,
+) -> FullParams<'a, 'static> {
+    let mut params = FullParams::new(SamplingStrategy::BeamSearch {
+        beam_size,
+        patience: 1.0,
+    });
+
+    params.set_language(language_code);
+    params.set_translate(should_translate);
+    if let Some(prompt) = initial_prompt_for_language(language_code) {
+        params.set_initial_prompt(prompt);
+    }
+
+    // 禁止跨 30s 窗口携带前文上下文，避免单次幻觉在后续窗口滚雪球式复读
+    params.set_no_context(true);
+
+    // CRITICAL: Disable timestamp tokens to prevent whisper.cpp chunking heuristics
+    // The "single timestamp ending - skip entire chunk" optimization incorrectly discards
+    // complete, valid transcriptions. Disabling timestamps forces whisper to return ALL text.
+    params.set_no_timestamps(true);
+    params.set_token_timestamps(true);
+
+    // PERFORMANCE: Disable ALL whisper.cpp internal printing
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+
+    params.set_suppress_blank(true);
+    params.set_suppress_non_speech_tokens(true);
+    // 使用确定性初始温度 0.0（whisper.cpp 在 entropy/logprob 校验失败时仍会按默认步长自动升温回退），
+    // 显著降低低信噪比/静音段随机编造幻觉文本的概率。
+    params.set_temperature(0.0);
+    params.set_max_initial_ts(1.0);
+    params.set_entropy_thold(2.4);
+    params.set_logprob_thold(-1.0);
+    params.set_no_speech_thold(0.55);
+    // 不设置按字节硬切分上限（max_len = 0），防止将中文多字节 UTF-8 token 截断为 U+FFFD 乱码
+    params.set_max_len(0);
+    params.set_single_segment(false);
+
+    params
 }
 
 pub struct WhisperEngine {
@@ -519,22 +626,51 @@ impl WhisperEngine {
     
     // Enhanced function to clean repetitive text patterns and meaningless outputs
     fn clean_repetitive_text(text: &str) -> String {
-        if text.is_empty() {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
             return String::new();
         }
 
         // Check for obviously meaningless patterns first
-        if Self::is_meaningless_output(text) {
+        if Self::is_meaningless_output(trimmed) {
             log::debug!(
                 "Filtered meaningless Whisper output text_length={}",
-                text.chars().count()
+                trimmed.chars().count()
             );
             return String::new();
         }
 
-        let words: Vec<&str> = text.split_whitespace().collect();
+        // Handle clause-level repetitions (works for both CJK without spaces and punctuated text)
+        let clause_cleaned = Self::clean_clause_repetitions(trimmed);
+        if clause_cleaned.is_empty() {
+            log::debug!(
+                "Filtered repetitive Whisper clause output text_length={}",
+                trimmed.chars().count()
+            );
+            return String::new();
+        }
+
+        // Handle unpunctuated CJK inline repetitions (e.g. repeated substrings without spaces)
+        let cjk_cleaned = if clause_cleaned.chars().any(is_cjk_char) {
+            Self::clean_cjk_inline_repetitions(&clause_cleaned)
+        } else {
+            clause_cleaned
+        };
+        if cjk_cleaned.is_empty() {
+            log::debug!(
+                "Filtered repetitive Whisper CJK output text_length={}",
+                trimmed.chars().count()
+            );
+            return String::new();
+        }
+
+        if Self::is_meaningless_output(&cjk_cleaned) {
+            return String::new();
+        }
+
+        let words: Vec<&str> = cjk_cleaned.split_whitespace().collect();
         if words.len() < 3 {
-            return text.to_string();
+            return cjk_cleaned;
         }
 
         // Enhanced repetition detection with sliding window
@@ -556,6 +692,127 @@ impl WhisperEngine {
         final_text
     }
 
+    // Fold or discard repeated punctuated clauses (handles CJK text that has no whitespace).
+    fn clean_clause_repetitions(text: &str) -> String {
+        let mut clauses: Vec<(&str, String)> = Vec::new();
+        let mut start = 0usize;
+
+        for (idx, ch) in text.char_indices() {
+            if is_clause_separator(ch) {
+                let end = idx + ch.len_utf8();
+                let piece = &text[start..end];
+                let key = normalize_for_hallucination_check(piece);
+                clauses.push((piece, key));
+                start = end;
+            }
+        }
+        if start < text.len() {
+            let piece = &text[start..];
+            let key = normalize_for_hallucination_check(piece);
+            clauses.push((piece, key));
+        }
+
+        if clauses.len() < 2 {
+            return text.to_string();
+        }
+
+        let total_chars: usize = clauses.iter().map(|(_, k)| k.chars().count()).sum();
+        if total_chars == 0 {
+            return String::new();
+        }
+
+        let mut kept = String::with_capacity(text.len());
+        let mut dropped_chars = 0usize;
+        let mut has_strong_loop = false;
+        let mut i = 0usize;
+
+        while i < clauses.len() {
+            let (piece, ref key) = clauses[i];
+            let key_len = key.chars().count();
+            if key_len < 2 {
+                kept.push_str(piece);
+                i += 1;
+                continue;
+            }
+
+            let mut run = 1usize;
+            while i + run < clauses.len() && clauses[i + run].1 == *key {
+                run += 1;
+            }
+
+            if run >= 3 || (run >= 2 && key_len >= 4) {
+                kept.push_str(piece);
+                dropped_chars += key_len * (run - 1);
+                if run >= 3 {
+                    has_strong_loop = true;
+                }
+                i += run;
+            } else {
+                for j in i..(i + run) {
+                    kept.push_str(clauses[j].0);
+                }
+                i += run;
+            }
+        }
+
+        if has_strong_loop && (dropped_chars as f32 / total_chars as f32) >= 0.65 {
+            return String::new();
+        }
+
+        kept.trim().to_string()
+    }
+
+    // Fold or discard unpunctuated consecutive substring loops in CJK text.
+    fn clean_cjk_inline_repetitions(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        if n < 6 {
+            return text.to_string();
+        }
+
+        let mut out: Vec<char> = Vec::with_capacity(n);
+        let mut dropped_chars = 0usize;
+        let mut has_strong_loop = false;
+        let mut i = 0usize;
+
+        while i < n {
+            let max_pat = ((n - i) / 2).min(30);
+            let mut matched: Option<(usize, usize)> = None;
+
+            for pat_len in 2..=max_pat {
+                let mut reps = 1usize;
+                while i + (reps + 1) * pat_len <= n
+                    && chars[i..i + pat_len] == chars[i + reps * pat_len..i + (reps + 1) * pat_len]
+                {
+                    reps += 1;
+                }
+
+                if reps >= 3 || (pat_len >= 4 && reps >= 2) {
+                    matched = Some((pat_len, reps));
+                    break;
+                }
+            }
+
+            if let Some((pat_len, reps)) = matched {
+                out.extend_from_slice(&chars[i..i + pat_len]);
+                dropped_chars += pat_len * (reps - 1);
+                if reps >= 3 {
+                    has_strong_loop = true;
+                }
+                i += pat_len * reps;
+            } else {
+                out.push(chars[i]);
+                i += 1;
+            }
+        }
+
+        if has_strong_loop && (dropped_chars as f32 / n as f32) >= 0.65 {
+            return String::new();
+        }
+
+        out.into_iter().collect()
+    }
+
     // Check for obviously meaningless patterns
     fn is_meaningless_output(text: &str) -> bool {
         let text_lower = text.to_lowercase();
@@ -571,12 +828,59 @@ impl WhisperEngine {
             "um um um",
             "uh uh uh",
             "ah ah ah",
+            "amara.org",
+            "请不吝点赞",
+            "明镜与点点栏目",
+            "优优独播剧场",
+            "字幕志愿者",
+            "未经作者授权禁止转载",
         ];
 
         for pattern in &meaningless_patterns {
             if text_lower.contains(pattern) {
                 return true;
             }
+        }
+
+        let normalized = normalize_for_hallucination_check(text);
+        if normalized.is_empty() {
+            return true;
+        }
+
+        // Exact full-utterance matches for common Chinese subtitle/YouTube Whisper hallucinations
+        // (strict full-sentence match avoids dropping legitimate meeting speech that mentions these words)
+        const EXACT_ZH_HALLUCINATIONS: &[&str] = &[
+            "谢谢观看",
+            "感谢观看",
+            "感谢收看",
+            "感谢您的观看",
+            "谢谢您的观看",
+            "谢谢你的观看",
+            "谢谢收看",
+            "多谢观看",
+            "请订阅",
+            "欢迎订阅",
+            "感谢订阅",
+            "点赞订阅",
+            "请点赞订阅",
+            "订阅频道",
+            "中文字幕",
+            "字幕由社区提供",
+            "由社区提供字幕",
+            "下集再见",
+            "下次再见",
+        ];
+        if EXACT_ZH_HALLUCINATIONS.contains(&normalized.as_str()) {
+            return true;
+        }
+
+        let norm_len = normalized.chars().count();
+        if norm_len <= 25
+            && (normalized.starts_with("字幕由")
+                || normalized.contains("提供字幕")
+                || normalized.contains("制作字幕"))
+        {
+            return true;
         }
 
         // Check if text is mostly the same character or very short repetitive patterns
@@ -672,6 +976,13 @@ impl WhisperEngine {
     
     /// Transcribe audio with streaming support for partial results and adaptive quality
     pub async fn transcribe_audio_with_confidence(&self, audio_data: Vec<f32>, language: Option<String>) -> Result<(String, f32, bool)> {
+        let duration_seconds = audio_data.len() as f64 / 16000.0;
+        let is_partial = duration_seconds < 15.0; // Consider chunks under 15s as partial
+
+        if is_silence_or_near_silence(&audio_data) {
+            return Ok((String::new(), 0.0, is_partial));
+        }
+
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock.as_ref()
             .ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
@@ -679,12 +990,6 @@ impl WhisperEngine {
         // Get adaptive configuration based on hardware
         let hardware_profile = crate::audio::HardwareProfile::detect();
         let adaptive_config = hardware_profile.get_whisper_config();
-
-        // ADAPTIVE parameters - optimized for current hardware
-        let mut params = FullParams::new(SamplingStrategy::BeamSearch {
-            beam_size: adaptive_config.beam_size as i32,
-            patience: 1.0
-        });
 
         // Configure with adaptive settings
         // If language is "auto" or None, use automatic language detection (pass None)
@@ -695,47 +1000,17 @@ impl WhisperEngine {
             Some("auto-translate") => (None, true),
             Some(lang) => (Some(lang), false),
         };
-        params.set_language(language_code);
-        params.set_translate(should_translate);
-        if let Some(prompt) = initial_prompt_for_language(language_code) {
-            params.set_initial_prompt(prompt);
-        }
-
-        // CRITICAL: Disable timestamp tokens to prevent whisper.cpp chunking heuristics
-        // The "single timestamp ending - skip entire chunk" optimization incorrectly discards
-        // complete, valid transcriptions. Disabling timestamps forces whisper to return ALL text.
-        params.set_no_timestamps(true);     // Prevent timestamp-based segment skipping
-        params.set_token_timestamps(true);  // Keep for any timestamp-aware features
-
-        // PERFORMANCE: Disable ALL whisper.cpp internal printing
-        // This reduces C library log spam significantly
-        params.set_print_special(false);      // Don't print special tokens
-        params.set_print_progress(false);     // Don't print progress
-        params.set_print_realtime(false);     // Don't print realtime info
-        params.set_print_timestamps(false);   // Don't print timestamps
-
-        // Additional suppression to reduce C library verbosity
-        params.set_suppress_blank(true);
-        params.set_suppress_non_speech_tokens(true);
-        params.set_temperature(adaptive_config.temperature);
-        params.set_max_initial_ts(1.0);
-        params.set_entropy_thold(2.4);
-        params.set_logprob_thold(-1.0);
-        // BALANCED FIX: Lowered from 0.75 to 0.55 to allow quiet speech detection
-        // Previous value was too aggressive and rejected valid quiet speech
-        // 0.55 is balanced - prevents hallucinations while preserving quiet speech
-        params.set_no_speech_thold(0.55);
-        params.set_max_len(200);
-        params.set_single_segment(false);
+        let params = build_whisper_params(
+            adaptive_config.beam_size as i32,
+            language_code,
+            should_translate,
+        );
 
         // Set thread count based on hardware (if supported by whisper.cpp)
         if let Some(_max_threads) = adaptive_config.max_threads {
             // Note: whisper.cpp may or may not expose thread control through params
             // Removed debug log to reduce I/O overhead in transcription hot path
         }
-
-        let duration_seconds = audio_data.len() as f64 / 16000.0;
-        let is_partial = duration_seconds < 15.0; // Consider chunks under 15s as partial
 
         // PERFORMANCE: Suppress verbose C library logs during transcription
         // This hides whisper_full_with_state debug logs and beam search details
@@ -770,19 +1045,13 @@ impl WhisperEngine {
             total_confidence += segment_confidence;
             segment_count += 1;
 
-            let cleaned_text = segment_text.trim();
-            if !cleaned_text.is_empty() {
-                if !result.is_empty() {
-                    result.push(' ');
-                }
-                result.push_str(cleaned_text);
-            }
+            join_segment_text(&mut result, &segment_text);
         }
 
         let final_result = result.trim().to_string();
         let cleaned_result = Self::clean_repetitive_text(&final_result);
 
-        let avg_confidence = if segment_count > 0 {
+        let avg_confidence = if segment_count > 0 && !cleaned_result.is_empty() {
             total_confidence / segment_count as f32
         } else {
             0.0
@@ -796,42 +1065,27 @@ impl WhisperEngine {
         audio_data: Vec<f32>,
         language: Option<String>,
     ) -> Result<String> {
+        if is_silence_or_near_silence(&audio_data) {
+            return Ok(String::new());
+        }
+
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock
             .as_ref()
             .ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
         let hardware_profile = crate::audio::HardwareProfile::detect();
         let adaptive_config = hardware_profile.get_whisper_config();
-        let mut params = FullParams::new(SamplingStrategy::BeamSearch {
-            beam_size: adaptive_config.beam_size as i32,
-            patience: 1.0,
-        });
 
         let (language_code, should_translate) = match language.as_deref() {
             Some("auto") | None => (None, false),
             Some("auto-translate") => (None, true),
             Some(lang) => (Some(lang), false),
         };
-        params.set_language(language_code);
-        params.set_translate(should_translate);
-        if let Some(prompt) = initial_prompt_for_language(language_code) {
-            params.set_initial_prompt(prompt);
-        }
-        params.set_no_timestamps(true);
-        params.set_token_timestamps(true);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        params.set_suppress_blank(true);
-        params.set_suppress_non_speech_tokens(true);
-        params.set_temperature(0.3);
-        params.set_max_initial_ts(1.0);
-        params.set_entropy_thold(2.4);
-        params.set_logprob_thold(-1.0);
-        params.set_no_speech_thold(0.55);
-        params.set_max_len(200);
-        params.set_single_segment(false);
+        let params = build_whisper_params(
+            adaptive_config.beam_size as i32,
+            language_code,
+            should_translate,
+        );
 
         let mut state = ctx.create_state()?;
         state.full(params, &audio_data)?;
@@ -843,13 +1097,7 @@ impl WhisperEngine {
                 Ok(text) => text,
                 Err(_) => continue,
             };
-            let cleaned_text = segment_text.trim();
-            if !cleaned_text.is_empty() {
-                if !result.is_empty() {
-                    result.push(' ');
-                }
-                result.push_str(cleaned_text);
-            }
+            join_segment_text(&mut result, &segment_text);
         }
 
         Ok(Self::clean_repetitive_text(result.trim()))
@@ -2431,5 +2679,74 @@ mod tests {
 
         assert!(dir.path().join("ggml-tiny.bin").exists());
         assert!(!partial_download_path(&dir.path().join("ggml-tiny.bin")).exists());
+    }
+
+    #[test]
+    fn initial_prompt_is_not_injected_for_chinese_to_prevent_leakage() {
+        assert_eq!(initial_prompt_for_language(Some("zh")), None);
+        assert_eq!(initial_prompt_for_language(Some("zh-cn")), None);
+        assert_eq!(initial_prompt_for_language(Some("zh-CN")), None);
+        assert_eq!(initial_prompt_for_language(Some("en")), None);
+        assert_eq!(initial_prompt_for_language(None), None);
+    }
+
+    #[test]
+    fn silence_gate_filters_pure_silence_and_keeps_quiet_speech() {
+        assert!(is_silence_or_near_silence(&vec![0.0; 16000]));
+        assert!(is_silence_or_near_silence(&vec![0.0005; 16000]));
+        assert!(is_silence_or_near_silence(&vec![0.1; 800])); // < 100ms
+
+        // Quiet speech (~ -30 dBFS RMS / ~ -20 dBFS peak) must pass through
+        let quiet_speech: Vec<f32> = (0..16000)
+            .map(|i| if i % 40 == 0 { 0.04 } else { 0.005 })
+            .collect();
+        assert!(!is_silence_or_near_silence(&quiet_speech));
+    }
+
+    #[test]
+    fn clean_repetitive_text_filters_cjk_loop_and_subtitle_hallucinations() {
+        let repeated_prompt_loop = "请用简体中文语内容。请用简体中文语内容。请用简体中文语内容。请用简体中文语内容。请用简体中文语内容。请用简体中文语内容。";
+        assert_eq!(WhisperEngine::clean_repetitive_text(repeated_prompt_loop), "");
+
+        let unpunctuated_loop = "今天讨论需求今天讨论需求今天讨论需求今天讨论需求";
+        assert_eq!(WhisperEngine::clean_repetitive_text(unpunctuated_loop), "");
+
+        assert_eq!(WhisperEngine::clean_repetitive_text("感谢观看。"), "");
+        assert_eq!(WhisperEngine::clean_repetitive_text("字幕由Amara.org社区提供"), "");
+        assert_eq!(
+            WhisperEngine::clean_repetitive_text("请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"),
+            ""
+        );
+    }
+
+    #[test]
+    fn clean_repetitive_text_preserves_normal_chinese_speech_and_reduplications() {
+        let normal = "我们慢慢看看，今天这个需求先按标准方案来做，谢谢大家。";
+        assert_eq!(WhisperEngine::clean_repetitive_text(normal), normal);
+
+        let short_ack = "对的，对的。";
+        assert_eq!(WhisperEngine::clean_repetitive_text(short_ack), short_ack);
+
+        let thanks = "谢谢。";
+        assert_eq!(WhisperEngine::clean_repetitive_text(thanks), thanks);
+
+        let partial_stutter = "我们今天讨论部署方案。我们今天讨论部署方案。接下来看看测试进度。";
+        assert_eq!(
+            WhisperEngine::clean_repetitive_text(partial_stutter),
+            "我们今天讨论部署方案。接下来看看测试进度。"
+        );
+    }
+
+    #[test]
+    fn join_segment_text_avoids_spurious_spaces_between_cjk_segments() {
+        let mut out = String::new();
+        join_segment_text(&mut out, "你下了我先");
+        join_segment_text(&mut out, "打包发给你");
+        assert_eq!(out, "你下了我先打包发给你");
+
+        let mut mixed = String::new();
+        join_segment_text(&mut mixed, "hello");
+        join_segment_text(&mut mixed, "world");
+        assert_eq!(mixed, "hello world");
     }
 }
