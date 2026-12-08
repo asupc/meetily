@@ -10,7 +10,7 @@ const MAX_RATIO = 0.5;
 
 const TABS = [
   { value: 'transcript' as const, label: '转录', icon: FileText },
-  { value: 'summary' as const, label: 'Summary', icon: Sparkles },
+  { value: 'summary' as const, label: 'AI 摘要', icon: Sparkles },
 ];
 
 function readStoredRatio(): number {
@@ -155,11 +155,11 @@ export function MeetingDetailsSplitView({
           aria-valuetext={`Transcript panel ${Math.round(ratio * 100)} percent`}
           aria-label="调整转录与摘要面板大小"
           tabIndex={0}
-          className="group relative z-10 hidden w-2 flex-shrink-0 cursor-col-resize items-stretch justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset md:flex"
+          className="group relative z-10 hidden w-2 flex-shrink-0 cursor-col-resize items-center justify-center bg-background border-l border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset md:flex"
           onPointerDown={onPointerDown}
           onKeyDown={onSeparatorKeyDown}
         >
-          <div className="h-full w-px bg-border transition-[width,background-color] duration-150 ease-out group-hover:w-1 group-hover:bg-blue-400 group-active:w-1 group-active:bg-blue-500" />
+          <div className="h-9 w-0.5 rounded-full bg-muted-foreground/35 transition-all duration-150 ease-out group-hover:h-14 group-hover:w-1 group-hover:bg-blue-500 group-active:h-14 group-active:w-1 group-active:bg-blue-600" />
         </div>
         <TabsContent
           value="summary"

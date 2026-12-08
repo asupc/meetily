@@ -108,8 +108,8 @@ const TranscriptSegment = memo(function TranscriptSegment({
             id={`segment-${id}`}
             className={
                 isClickable
-                    ? "mb-2 rounded-md px-2 py-1 -mx-2 cursor-pointer transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    : "mb-3"
+                    ? "mb-2 rounded-xl px-3 py-2 -mx-1 border border-transparent cursor-pointer transition-all hover:bg-card hover:border-border hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    : "mb-2.5 rounded-xl bg-card border border-border px-3.5 py-2.5"
             }
             role={isClickable ? "button" : undefined}
             tabIndex={isClickable ? 0 : undefined}
@@ -120,7 +120,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
             <div className="flex items-start gap-2">
                 <Tooltip>
                     <TooltipTrigger asChild>
-                        <span className="text-xs text-muted-foreground mt-1 flex-shrink-0 min-w-[50px] tabular-nums">
+                        <span className="text-[11px] font-mono text-blue-600/80 dark:text-blue-400/90 mt-1 flex-shrink-0 min-w-[52px] tabular-nums">
                             {formatRecordingTime(timestamp)}
                         </span>
                     </TooltipTrigger>
@@ -132,11 +132,11 @@ const TranscriptSegment = memo(function TranscriptSegment({
                 </Tooltip>
                 <div className="flex-1">
                     {isStreaming ? (
-                        <div className="bg-muted border border-border rounded-lg px-3 py-2">
-                            <p className="text-base text-foreground leading-relaxed">{displayText}</p>
+                        <div className="bg-muted/80 border border-border rounded-lg px-3 py-2">
+                            <p className="text-sm text-foreground leading-relaxed">{displayText}</p>
                         </div>
                     ) : (
-                        <p className="text-base text-foreground leading-relaxed">{displayText}</p>
+                        <p className="text-sm text-foreground leading-relaxed">{displayText}</p>
                     )}
                 </div>
             </div>

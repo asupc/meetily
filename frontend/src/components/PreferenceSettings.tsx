@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import { Switch } from "./ui/switch"
 import { Button } from "./ui/button"
-import { Bell, FolderOpen, HardDrive, Info } from "lucide-react"
+import { Bell, FolderOpen, HardDrive, Info, Monitor, Moon, Palette, Sun } from "lucide-react"
+import { useThemePreference, type ThemePreference } from "@/hooks/useSystemTheme"
 import { invoke } from "@tauri-apps/api/core"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
 
@@ -16,6 +17,7 @@ export function PreferenceSettings() {
     updateNotificationSettings
   } = useConfig();
 
+  const { preference: themePreference, setPreference: setThemePreference } = useThemePreference();
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [previousNotificationsEnabled, setPreviousNotificationsEnabled] = useState<boolean | null>(null);
@@ -109,8 +111,51 @@ export function PreferenceSettings() {
   // Ensure we have a boolean value for the Switch component
   const notificationsEnabledValue = notificationsEnabled ?? false;
 
+  const themeOptions: Array<{ value: ThemePreference; label: string; icon: typeof Sun }> = [
+    { value: 'system', label: '跟随系统', icon: Monitor },
+    { value: 'light', label: '浅色', icon: Sun },
+    { value: 'dark', label: '深色', icon: Moon },
+  ];
+
   return (
     <div className="space-y-6">
+      {/* Appearance Theme Section */}
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+              <Palette className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-foreground">界面外观主题</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                选择柔和纸面浅色、深邃石墨暗色，或自动跟随系统深浅色
+              </p>
+            </div>
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-muted border border-border shrink-0">
+            {themeOptions.map(({ value, label, icon: Icon }) => {
+              const active = themePreference === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setThemePreference(value)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    active
+                      ? 'bg-card text-foreground shadow-xs border border-border'
+                      : 'text-muted-foreground hover:text-foreground border border-transparent'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       {/* Notifications Section */}
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
         <div className="flex items-center justify-between gap-4">

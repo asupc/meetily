@@ -59,9 +59,9 @@ export default function SettingsPage() {
   }, [setTranscriptModelConfig]);
 
   return (
-    <Tabs value={activeTab} onValueChange={setActiveTab} className="h-screen bg-muted flex flex-col">
+    <Tabs value={activeTab} onValueChange={setActiveTab} className="h-screen bg-background flex flex-col">
       {/* Fixed Header + Integrated Segmented Navigation */}
-      <div className="sticky top-0 z-20 bg-background/95 dark:bg-card/90 backdrop-blur-md border-b border-border shadow-sm">
+      <div className="sticky top-0 z-20 bg-card/95 backdrop-blur-md border-b border-border">
         <div className="max-w-4xl mx-auto px-6 pt-5 pb-4">
           <div className="flex items-center justify-between gap-4 mb-4">
             <div className="flex items-center gap-3.5">

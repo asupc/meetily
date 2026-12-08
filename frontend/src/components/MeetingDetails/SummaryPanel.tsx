@@ -241,9 +241,9 @@ export function SummaryPanel({
   );
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col bg-background overflow-hidden h-full w-full @container">
+    <div className="flex-1 min-w-0 flex flex-col bg-card overflow-hidden h-full w-full @container">
       {/* Top-level actions — always visible, same pattern as TranscriptPanel */}
-      <div className="p-4 border-b border-border">
+      <div className="px-5 py-3 bg-card border-b border-border">
         <div className="flex items-center justify-center w-full min-w-0 gap-2 flex-wrap">
           <div className="flex-shrink-0 min-w-0">
             <SummaryGeneratorButtonGroup
@@ -293,8 +293,8 @@ export function SummaryPanel({
           error={summaryError}
         />
       ) : (
-        <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">
-          <div className="p-6 w-full">
+        <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0 custom-scrollbar">
+          <div className="px-6 py-6 w-full max-w-3xl mx-auto">
             <BlockNoteSummaryView
               ref={summaryRef}
               summaryData={aiSummary}

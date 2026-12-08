@@ -50,42 +50,57 @@ export function TranscriptPanel({
   );
 
   return (
-    <div ref={transcriptContainerRef} className="w-full border-r border-border bg-background flex flex-col overflow-y-auto">
-      {/* Title area - Sticky header */}
-      <div className="sticky top-0 z-10 bg-background p-4 border-border">
-        <div className="flex flex-col space-y-3">
-          <div className="flex  flex-col space-y-2">
-            <div className="flex justify-center  items-center space-x-2">
-              <ButtonGroup>
-                {transcripts?.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={copyTranscript}
-                    title="复制转录"
-                  >
-                    <Copy />
-                    <span className='hidden md:inline'>
-                      Copy
-                    </span>
-                  </Button>
-                )}
-                {transcriptModelConfig.provider === "localWhisper" &&
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => showModal('languageSettings')}
-                    title="语言"
-                  >
-                    <GlobeIcon />
-                    <span className='hidden md:inline'>
-                      Language
-                    </span>
-                  </Button>
-                }
-              </ButtonGroup>
-            </div>
-          </div>
+    <div ref={transcriptContainerRef} className="w-full bg-background flex flex-col overflow-y-auto custom-scrollbar">
+      {/* Studio Top Context Bar */}
+      <div className="sticky top-0 z-10 h-14 px-5 bg-card/95 backdrop-blur-sm border-b border-border flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {isRecording ? (
+            isPaused ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                已暂停
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-500/15 text-red-600 dark:text-red-400 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-rec-pulse" />
+                录音中
+              </span>
+            )
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted border border-border text-muted-foreground shrink-0">
+              待机就绪
+            </span>
+          )}
+          <span className="text-sm font-semibold text-foreground truncate">实时录音工作台</span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <ButtonGroup>
+            {transcripts?.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={copyTranscript}
+                title="复制转录"
+                className="h-8 text-xs"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">复制</span>
+              </Button>
+            )}
+            {transcriptModelConfig.provider === "localWhisper" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => showModal('languageSettings')}
+                title="转录语言"
+                className="h-8 text-xs"
+              >
+                <GlobeIcon className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">语言</span>
+              </Button>
+            )}
+          </ButtonGroup>
         </div>
       </div>
 
@@ -102,9 +117,9 @@ export function TranscriptPanel({
       )}
 
       {/* Transcript content */}
-      <div className="pb-20">
+      <div className="pb-28 pt-5 px-5">
         <div className="flex justify-center">
-          <div className="w-2/3 max-w-[750px]">
+          <div className="w-full max-w-3xl">
             <VirtualizedTranscriptView
               segments={segments}
               isRecording={isRecording}

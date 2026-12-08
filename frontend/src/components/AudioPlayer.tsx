@@ -369,9 +369,9 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
   return (
     <section
       aria-label={t('meeting.audioPlayback')}
-      className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-background px-4 py-2"
+      className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-card/95 backdrop-blur-sm px-5 py-2.5"
     >
-      <span className="text-sm font-medium text-foreground">{t('meeting.audioPlayback')}</span>
+      <span className="text-xs font-semibold tracking-wide text-muted-foreground">{t('meeting.audioPlayback')}</span>
       {typeof state === 'object' ? (
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:max-w-xl">
           <audio

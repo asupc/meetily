@@ -86,7 +86,7 @@ export function TranscriptPanel({
   return (
     <div className="flex h-full min-w-0 w-full bg-background flex-col relative @container">
       {/* Title area */}
-      <div className="p-4 border-b border-border">
+      <div className="px-4 py-3 bg-card/70 border-b border-border">
         <TranscriptButtonGroup
           transcriptCount={effectiveTranscriptCount}
           onCopyTranscript={onCopyTranscript}
@@ -102,8 +102,8 @@ export function TranscriptPanel({
       <div className="flex-1 overflow-hidden pb-4">
         {!isRecording && convertedSegments.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center px-6 text-center">
-            <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mb-4">
-              <Mic className="w-6 h-6 text-muted-foreground" />
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/12 border border-amber-500/20 flex items-center justify-center mb-4">
+              <Mic className="w-6 h-6 text-amber-600 dark:text-amber-400" />
             </div>
             <p className="text-base font-semibold text-foreground">本次会议暂无转录内容</p>
             <p className="text-sm text-muted-foreground mt-1.5 max-w-sm">
@@ -155,7 +155,7 @@ export function TranscriptPanel({
 
       {/* Custom prompt input at bottom of transcript section */}
       {!isRecording && convertedSegments.length > 0 && (
-        <div className="p-1 border-t border-border">
+        <div className="p-3 bg-card/80 border-t border-border">
           <textarea
             placeholder="为 AI 摘要添加上下文，例如参会人、会议概览、目标等…"
             className="w-full px-3 py-2 border border-border rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 bg-background shadow-sm min-h-[80px] resize-y"
