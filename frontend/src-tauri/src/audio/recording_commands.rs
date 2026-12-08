@@ -895,6 +895,55 @@ async fn stop_recording_for_session<R: Runtime>(
     _args: RecordingArgs,
     expected_session: Option<&Arc<super::RecordingState>>,
 ) -> Result<StopOutcome, String> {
+    // Register a temporary shutdown transcript collector BEFORE taking RECORDING_MANAGER out of
+    // global state so that segments flushed during stop_streams_and_force_flush() and decoded
+    // while waiting for transcription_task are never dropped from transcripts.json / metadata.json.
+    struct ShutdownListenerGuard<R: Runtime> {
+        app: AppHandle<R>,
+        listener_id: Option<tauri::EventId>,
+    }
+    impl<R: Runtime> ShutdownListenerGuard<R> {
+        fn unlisten_now(&mut self) {
+            use tauri::Listener;
+            if let Some(id) = self.listener_id.take() {
+                self.app.unlisten(id);
+            }
+        }
+    }
+    impl<R: Runtime> Drop for ShutdownListenerGuard<R> {
+        fn drop(&mut self) {
+            self.unlisten_now();
+        }
+    }
+
+    let shutdown_segments: Arc<Mutex<Vec<crate::audio::recording_saver::TranscriptSegment>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let mut shutdown_listener_guard = {
+        use tauri::Listener;
+        let segments_sink = shutdown_segments.clone();
+        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
+            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
+                let segment = crate::audio::recording_saver::TranscriptSegment {
+                    id: format!("seg_{}", update.sequence_id),
+                    text: update.text,
+                    audio_start_time: update.audio_start_time,
+                    audio_end_time: update.audio_end_time,
+                    duration: update.duration,
+                    display_time: update.timestamp,
+                    confidence: update.confidence,
+                    sequence_id: update.sequence_id,
+                };
+                if let Ok(mut list) = segments_sink.lock() {
+                    list.push(segment);
+                }
+            }
+        });
+        ShutdownListenerGuard {
+            app: app.clone(),
+            listener_id: Some(listener_id),
+        }
+    };
+
     let (manager_for_cleanup, _stopping_guard) = {
         let mut manager = RECORDING_MANAGER.lock().unwrap();
         let admission = take_for_stop(
@@ -959,13 +1008,14 @@ async fn stop_recording_for_session<R: Runtime>(
         }
     }
 
-    // Step 1.5: Clean up transcript listener to release microphone
-    // Unlisten transcript-update event to prevent lingering references
+    // Step 1.5: Remove the live RECORDING_MANAGER listener (manager was already taken for stop);
+    // shutdown_listener_guard continues capturing late flushed transcript-update events until
+    // transcription_task finishes below.
     {
         use tauri::Listener;
         if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
             app.unlisten(listener_id);
-            info!("✅ Transcript-update listener removed");
+            info!("✅ Live transcript-update listener removed (shutdown collector active)");
         }
     }
 
@@ -1047,6 +1097,26 @@ async fn stop_recording_for_session<R: Runtime>(
         }
     } else {
         info!("ℹ️ No transcription task found to wait for");
+    }
+
+    // All transcription workers have finished emitting transcript-update events.
+    // Unlisten the shutdown collector and flush any captured tail segments into manager_for_cleanup
+    // (add_transcript_segment upserts by sequence_id, so overlap with the live listener is idempotent).
+    shutdown_listener_guard.unlisten_now();
+    if let Some(ref manager) = manager_for_cleanup {
+        let captured: Vec<crate::audio::recording_saver::TranscriptSegment> = shutdown_segments
+            .lock()
+            .map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default();
+        if !captured.is_empty() {
+            info!(
+                "📥 Persisting {} transcript segment(s) emitted during recording shutdown",
+                captured.len()
+            );
+            for segment in captured {
+                manager.add_transcript_segment(segment);
+            }
+        }
     }
 
     // Step 3: Safely unload transcription model only when live transcription was active

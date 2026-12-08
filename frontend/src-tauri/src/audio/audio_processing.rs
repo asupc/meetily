@@ -127,58 +127,67 @@ pub fn normalize_v2(audio: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// True peak limiter with lookahead buffer (prevents clipping)
+/// True peak limiter with lookahead buffer and smooth gain release (prevents hard-clipping distortion)
 struct TruePeakLimiter {
     lookahead_samples: usize,
     buffer: Vec<f32>,
-    gain_reduction: Vec<f32>,
     current_position: usize,
+    envelope_gain: f32,
+    release_coeff: f32,
 }
 
 impl TruePeakLimiter {
     fn new(sample_rate: u32) -> Self {
         const LIMITER_LOOKAHEAD_MS: usize = 10;
+        const LIMITER_RELEASE_MS: f32 = 40.0;
         let lookahead_samples = ((sample_rate as usize * LIMITER_LOOKAHEAD_MS) / 1000).max(1);
+        let release_samples = (sample_rate as f32 * LIMITER_RELEASE_MS / 1000.0).max(1.0);
+        let release_coeff = (-1.0f32 / release_samples).exp();
 
         Self {
             lookahead_samples,
             buffer: vec![0.0; lookahead_samples],
-            gain_reduction: vec![1.0; lookahead_samples],
             current_position: 0,
+            envelope_gain: 1.0,
+            release_coeff,
         }
     }
 
     fn process(&mut self, sample: f32, true_peak_limit: f32) -> f32 {
+        let output_sample_raw = self.buffer[self.current_position];
         self.buffer[self.current_position] = sample;
+        self.current_position = (self.current_position + 1) % self.lookahead_samples;
 
-        let sample_abs = sample.abs();
-        if sample_abs > true_peak_limit {
-            let reduction = true_peak_limit / sample_abs;
-            self.gain_reduction[self.current_position] = reduction;
+        // Track peaks on both incoming lookahead sample and delayed output sample
+        // with instant attack and smooth exponential release to avoid hard-clipping harmonics.
+        let peak = sample.abs().max(output_sample_raw.abs());
+        let desired_gain = if peak > true_peak_limit {
+            true_peak_limit / peak
         } else {
-            self.gain_reduction[self.current_position] = 1.0;
+            1.0
+        };
+
+        if desired_gain < self.envelope_gain {
+            self.envelope_gain = desired_gain;
+        } else {
+            self.envelope_gain =
+                desired_gain + (self.envelope_gain - desired_gain) * self.release_coeff;
         }
 
-        let output_position = (self.current_position + 1) % self.lookahead_samples;
-        let output_sample = self.buffer[output_position] * self.gain_reduction[output_position];
-
-        self.current_position = output_position;
-        output_sample
+        (output_sample_raw * self.envelope_gain).clamp(-true_peak_limit, true_peak_limit)
     }
 }
 
 /// Professional loudness normalizer using EBU R128 standard
-/// This is a STATEFUL normalizer that tracks cumulative loudness over time
-///
-/// EBU R128 is the broadcast industry standard for loudness normalization:
-/// - Target: -23 LUFS (Loudness Units relative to Full Scale)
-/// - Used by: Netflix, YouTube, Spotify, all professional broadcast
-/// - Perceptually accurate (not just simple RMS)
-///
+/// Uses short-term sliding loudness (3s) with bounded smooth gain so an initial
+/// loud burst does not suppress later far-field speakers, and silence never pumps noise.
 pub struct LoudnessNormalizer {
     ebur128: ebur128::EbuR128,
     limiter: TruePeakLimiter,
     gain_linear: f32,
+    target_gain_linear: f32,
+    attack_coeff: f32,
+    release_coeff: f32,
     loudness_buffer: Vec<f32>,
     true_peak_limit: f32,
 }
@@ -192,34 +201,42 @@ impl LoudnessNormalizer {
     pub fn new(channels: u32, sample_rate: u32) -> Result<Self> {
         const TRUE_PEAK_LIMIT: f64 = -1.0;
         const ANALYZE_CHUNK_SIZE: usize = 512;
+        const GAIN_ATTACK_MS: f32 = 50.0;
+        const GAIN_RELEASE_MS: f32 = 300.0;
 
-        let ebur128 = ebur128::EbuR128::new(channels, sample_rate, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)
-            .map_err(|e| anyhow::anyhow!("Failed to create EBU R128 normalizer: {}", e))?;
+        let ebur128 = ebur128::EbuR128::new(
+            channels,
+            sample_rate,
+            ebur128::Mode::I | ebur128::Mode::S | ebur128::Mode::M | ebur128::Mode::TRUE_PEAK,
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to create EBU R128 normalizer: {}", e))?;
 
         let true_peak_limit = 10_f32.powf(TRUE_PEAK_LIMIT as f32 / 20.0);
+        let attack_coeff = (-1.0f32 / (sample_rate as f32 * GAIN_ATTACK_MS / 1000.0).max(1.0)).exp();
+        let release_coeff = (-1.0f32 / (sample_rate as f32 * GAIN_RELEASE_MS / 1000.0).max(1.0)).exp();
 
         Ok(Self {
             ebur128,
             limiter: TruePeakLimiter::new(sample_rate),
             gain_linear: 1.0,
+            target_gain_linear: 1.0,
+            attack_coeff,
+            release_coeff,
             loudness_buffer: Vec::with_capacity(ANALYZE_CHUNK_SIZE),
             true_peak_limit,
         })
     }
 
-    /// Normalize loudness using EBU R128 standard with true peak limiting
-    ///
-    /// This maintains cumulative loudness measurements across all processed audio,
-    /// resulting in consistent normalization that sounds natural.
-    ///
-    /// Target: -23 LUFS (professional broadcast standard for speech/dialog)
-    /// Applies sample-by-sample with 10ms lookahead limiter to prevent clipping
+    /// Normalize loudness using EBU R128 short-term loudness with smooth gain and true peak limiting.
     pub fn normalize_loudness(&mut self, samples: &[f32]) -> Vec<f32> {
         if samples.is_empty() {
             return Vec::new();
         }
 
         const TARGET_LUFS: f64 = -23.0;
+        const NOISE_GATE_LUFS: f64 = -50.0;
+        const MIN_GAIN_DB: f64 = -12.0;
+        const MAX_GAIN_DB: f64 = 15.0;
         const ANALYZE_CHUNK_SIZE: usize = 512;
 
         let mut normalized_samples = Vec::with_capacity(samples.len());
@@ -233,18 +250,40 @@ impl LoudnessNormalizer {
                 if let Err(e) = self.ebur128.add_frames_f32(&self.loudness_buffer) {
                     warn!("Failed to add frames to EBU R128: {}", e);
                 } else {
-                    // Update gain based on cumulative loudness
-                    if let Ok(current_lufs) = self.ebur128.loudness_global() {
-                        if current_lufs.is_finite() && current_lufs < 0.0 {
-                            let gain_db = TARGET_LUFS - current_lufs;
-                            self.gain_linear = 10_f32.powf(gain_db as f32 / 20.0);
+                    // Prefer 3-second short-term loudness so quiet far-field speakers recover
+                    // after an earlier loud speaker/thump; fall back to integrated loudness at startup.
+                    let measured_lufs = self
+                        .ebur128
+                        .loudness_shortterm()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v < 0.0)
+                        .or_else(|| {
+                            self.ebur128
+                                .loudness_global()
+                                .ok()
+                                .filter(|v| v.is_finite() && *v < 0.0)
+                        });
+
+                    if let Some(current_lufs) = measured_lufs {
+                        if current_lufs > NOISE_GATE_LUFS {
+                            let gain_db = (TARGET_LUFS - current_lufs).clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+                            self.target_gain_linear = 10_f32.powf(gain_db as f32 / 20.0);
                         }
                     }
                 }
                 self.loudness_buffer.clear();
             }
 
-            // Apply gain and true peak limiting
+            // Smooth gain transitions per sample to prevent step-clicks at 512-sample boundaries
+            let coeff = if self.target_gain_linear < self.gain_linear {
+                self.attack_coeff
+            } else {
+                self.release_coeff
+            };
+            self.gain_linear =
+                self.target_gain_linear + (self.gain_linear - self.target_gain_linear) * coeff;
+
+            // Apply gain and smooth true peak limiting
             let amplified = sample * self.gain_linear;
             let limited = self.limiter.process(amplified, self.true_peak_limit);
 
@@ -817,5 +856,39 @@ mod recording_folder_tests {
         let folder = create_recording_meeting_folder(&base, true).unwrap();
         assert!(folder.join(".checkpoints").is_dir());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn loudness_normalizer_recovers_for_quiet_far_field_speech_after_loud_burst() {
+        use super::LoudnessNormalizer;
+
+        let sr = 48000u32;
+        let mut norm = LoudnessNormalizer::new(1, sr).expect("normalizer");
+
+        // 2s loud near-field speech (amp 0.5)
+        let loud: Vec<f32> = (0..(sr * 2))
+            .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr as f32).sin())
+            .collect();
+        let _ = norm.normalize_loudness(&loud);
+
+        // Followed by 5s quiet far-field speech (amp 0.025, ~ -35 dBFS)
+        let quiet: Vec<f32> = (0..(sr * 5))
+            .map(|i| 0.025 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr as f32).sin())
+            .collect();
+        let out = norm.normalize_loudness(&quiet);
+
+        // Check final second: short-term loudness must have recovered and boosted quiet speech
+        let tail = &out[out.len() - sr as usize..];
+        let tail_rms = (tail.iter().map(|&x| x * x).sum::<f32>() / tail.len() as f32).sqrt();
+        let in_rms = 0.025 / std::f32::consts::SQRT_2;
+        assert!(
+            tail_rms > in_rms * 2.5,
+            "quiet speech was not boosted after loud burst: in_rms={:.4}, out_rms={:.4}",
+            in_rms,
+            tail_rms
+        );
+        // Never exceed -1 dBFS true peak limit
+        let max_peak = out.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
+        assert!(max_peak <= 0.90, "peak exceeded limiter ceiling: {:.4}", max_peak);
     }
 }

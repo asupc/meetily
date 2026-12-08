@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Context, Result};
+use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};
 use silero_rs::{VadConfig, VadSession, VadTransition};
 use log::{debug, info, warn};
 use std::collections::VecDeque;
@@ -22,6 +23,9 @@ pub struct ContinuousVadProcessor {
     session: VadSession,
     chunk_size: usize,
     sample_rate: u32,
+    resampler: Option<SincFixedIn<f32>>,
+    resample_input_buffer: Vec<f32>,
+    resampler_chunk_size: usize,
     buffer: Vec<f32>,
     speech_segments: VecDeque<SpeechSegment>,
     current_speech: Vec<f32>,
@@ -69,13 +73,41 @@ impl ContinuousVadProcessor {
         // VAD uses 30ms chunks at 16kHz (480 samples)
         let vad_chunk_size = (VAD_SAMPLE_RATE as f32 * 0.03) as usize; // 480 samples
 
-        info!("VAD processor created: input={}Hz, vad={}Hz, chunk_size={} samples",
-              input_sample_rate, VAD_SAMPLE_RATE, vad_chunk_size);
+        // Persistent high-quality windowed-sinc resampler when input rate != 16kHz.
+        // Preserves 4-8kHz speech sibilants and rejects >8kHz aliasing without chunk-edge artifacts.
+        let resampler_chunk_size = ((input_sample_rate as usize * 30) / 1000).max(256);
+        let resampler = if input_sample_rate != VAD_SAMPLE_RATE {
+            let ratio = VAD_SAMPLE_RATE as f64 / input_sample_rate as f64;
+            let params = SincInterpolationParameters {
+                sinc_len: 256,
+                f_cutoff: 0.95,
+                interpolation: SincInterpolationType::Cubic,
+                oversampling_factor: 128,
+                window: WindowFunction::BlackmanHarris2,
+            };
+            let sinc = SincFixedIn::<f32>::new(
+                ratio,
+                2.0,
+                params,
+                resampler_chunk_size,
+                1,
+            )
+            .map_err(|e| anyhow!("Failed to create VAD sinc resampler ({}Hz -> 16kHz): {}", input_sample_rate, e))?;
+            Some(sinc)
+        } else {
+            None
+        };
+
+        info!("VAD processor created: input={}Hz, vad={}Hz, chunk_size={} samples, sinc_resampler={}",
+              input_sample_rate, VAD_SAMPLE_RATE, vad_chunk_size, resampler.is_some());
 
         Ok(Self {
             session,
             chunk_size: vad_chunk_size,
-            sample_rate: input_sample_rate, // Store input rate for resampling ratio in resample_to_16k()
+            sample_rate: input_sample_rate,
+            resampler,
+            resample_input_buffer: Vec::with_capacity(resampler_chunk_size * 2),
+            resampler_chunk_size,
             buffer: Vec::with_capacity(vad_chunk_size * 2),
             speech_segments: VecDeque::new(),
             current_speech: Vec::new(),
@@ -91,7 +123,7 @@ impl ContinuousVadProcessor {
     /// Handles resampling from input sample rate to 16kHz for VAD processing
     pub fn process_audio(&mut self, samples: &[f32]) -> Result<Vec<SpeechSegment>> {
         // Resample to 16kHz if needed
-        let resampled_audio = if self.sample_rate == 16000 {
+        let resampled_audio = if self.sample_rate == VAD_SAMPLE_RATE {
             samples.to_vec()
         } else {
             self.resample_to_16k(samples)?
@@ -114,59 +146,74 @@ impl ContinuousVadProcessor {
         Ok(completed_segments)
     }
 
-    /// Improved resampling from input sample rate to 16kHz with anti-aliasing
-    /// Uses linear interpolation and basic low-pass filtering for better quality
-    fn resample_to_16k(&self, samples: &[f32]) -> Result<Vec<f32>> {
-        if self.sample_rate == 16000 {
+    /// Persistent windowed-sinc resampling from input sample rate to 16kHz.
+    fn resample_to_16k(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+        if self.sample_rate == VAD_SAMPLE_RATE || samples.is_empty() {
             return Ok(samples.to_vec());
         }
 
-        // Calculate downsampling ratio
-        let ratio = self.sample_rate as f64 / 16000.0;
-        let output_len = (samples.len() as f64 / ratio) as usize;
-        let mut resampled = Vec::with_capacity(output_len);
+        self.resample_input_buffer.extend_from_slice(samples);
+        let mut resampled = Vec::with_capacity(
+            ((self.resample_input_buffer.len() as f64 * VAD_SAMPLE_RATE as f64)
+                / self.sample_rate as f64) as usize
+                + 64,
+        );
 
-        // Apply simple low-pass filter before downsampling to reduce aliasing
-        let cutoff_freq = 0.4; // Normalized frequency (0.4 * Nyquist)
-        let mut filtered_samples = Vec::with_capacity(samples.len());
-        
-        // Simple moving average filter (basic low-pass)
-        let filter_size = (self.sample_rate as f64 / (cutoff_freq * self.sample_rate as f64)) as usize;
-        let filter_size = std::cmp::max(1, std::cmp::min(filter_size, 5)); // Limit filter size
-        
-        for i in 0..samples.len() {
-            let start = if i >= filter_size { i - filter_size } else { 0 };
-            let end = std::cmp::min(i + filter_size + 1, samples.len());
-            let sum: f32 = samples[start..end].iter().sum();
-            filtered_samples.push(sum / (end - start) as f32);
-        }
-
-        // Linear interpolation downsampling
-        for i in 0..output_len {
-            let source_pos = i as f64 * ratio;
-            let source_index = source_pos as usize;
-            let fraction = source_pos - source_index as f64;
-            
-            if source_index + 1 < filtered_samples.len() {
-                // Linear interpolation
-                let sample1 = filtered_samples[source_index];
-                let sample2 = filtered_samples[source_index + 1];
-                let interpolated = sample1 + (sample2 - sample1) * fraction as f32;
-                resampled.push(interpolated);
-            } else if source_index < filtered_samples.len() {
-                resampled.push(filtered_samples[source_index]);
+        if let Some(ref mut resampler) = self.resampler {
+            while self.resample_input_buffer.len() >= self.resampler_chunk_size {
+                let chunk: Vec<f32> = self
+                    .resample_input_buffer
+                    .drain(..self.resampler_chunk_size)
+                    .collect();
+                let mut waves_out = resampler
+                    .process(&[chunk], None)
+                    .map_err(|e| anyhow!("VAD sinc resampling failed: {}", e))?;
+                if let Some(out) = waves_out.pop() {
+                    resampled.extend_from_slice(&out);
+                }
             }
         }
 
         Ok(resampled)
     }
 
+    /// Flush any remaining samples buffered inside the persistent resampler.
+    fn flush_resampler(&mut self) -> Result<Vec<f32>> {
+        if self.resample_input_buffer.is_empty() {
+            return Ok(Vec::new());
+        }
+        let remaining: Vec<f32> = self.resample_input_buffer.drain(..).collect();
+        if let Some(ref mut resampler) = self.resampler {
+            let mut waves_out = resampler
+                .process_partial(Some(&[remaining]), None)
+                .map_err(|e| anyhow!("VAD sinc resampler flush failed: {}", e))?;
+            Ok(waves_out.pop().unwrap_or_default())
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
     /// Flush any remaining audio and return final speech segments
     pub fn flush(&mut self) -> Result<Vec<SpeechSegment>> {
+        let mut completed_segments = Vec::new();
+
+        // First flush any trailing input samples still buffered in the persistent resampler
+        // and process any complete 30ms VAD frames they yield.
+        let resampler_tail = self.flush_resampler()?;
+        if !resampler_tail.is_empty() {
+            self.buffer.extend_from_slice(&resampler_tail);
+            while self.buffer.len() >= self.chunk_size {
+                let chunk: Vec<f32> = self.buffer.drain(..self.chunk_size).collect();
+                self.process_chunk(&chunk)?;
+                while let Some(segment) = self.speech_segments.pop_front() {
+                    completed_segments.push(segment);
+                }
+            }
+        }
+
         debug!("VAD flush: in_speech={}, current_speech_len={}, buffer_len={}, speech_segments_queued={}",
               self.in_speech, self.current_speech.len(), self.buffer.len(), self.speech_segments.len());
 
-        let mut completed_segments = Vec::new();
         // Preserve the real post-resampling endpoint before padding the final VAD frame.
         let real_end_sample = self.processed_samples + self.buffer.len();
 
@@ -763,6 +810,45 @@ mod tests {
         assert!(
             processor.flush().expect("second flush failed").is_empty(),
             "flush() must not emit the same forced segment twice"
+        );
+    }
+
+    #[test]
+    fn test_vad_48k_sinc_resampler_preserves_speech_and_rejects_aliasing() {
+        let mut processor =
+            ContinuousVadProcessor::new(48000, 500).expect("Failed to create 48kHz VAD processor");
+
+        // 1) 5kHz tone (speech sibilant band, below 8kHz Nyquist) must be preserved (> 0.85x amplitude).
+        let n = 48000; // 1.0 second
+        let tone_5k: Vec<f32> = (0..n)
+            .map(|i| (2.0 * std::f32::consts::PI * 5000.0 * i as f32 / 48000.0).sin())
+            .collect();
+        let mut out_5k = processor.resample_to_16k(&tone_5k).expect("resample 5k");
+        out_5k.extend(processor.flush_resampler().expect("flush 5k"));
+        // Measure steady-state RMS (skip initial filter transient)
+        let mid = &out_5k[500..out_5k.len() - 500];
+        let rms_5k = (mid.iter().map(|&x| x * x).sum::<f32>() / mid.len() as f32).sqrt();
+        // Sine wave RMS is 1/sqrt(2) ≈ 0.707; old 5-tap boxcar attenuated 5kHz by ~40%
+        assert!(
+            rms_5k > 0.65,
+            "5kHz speech sibilant was attenuated too much: rms={:.3}",
+            rms_5k
+        );
+
+        // 2) 14kHz tone (above 8kHz 16kHz-Nyquist) must be strongly rejected (no aliasing into 2kHz).
+        let mut processor2 =
+            ContinuousVadProcessor::new(48000, 500).expect("Failed to create 48kHz VAD processor");
+        let tone_14k: Vec<f32> = (0..n)
+            .map(|i| (2.0 * std::f32::consts::PI * 14000.0 * i as f32 / 48000.0).sin())
+            .collect();
+        let mut out_14k = processor2.resample_to_16k(&tone_14k).expect("resample 14k");
+        out_14k.extend(processor2.flush_resampler().expect("flush 14k"));
+        let mid2 = &out_14k[500..out_14k.len() - 500];
+        let rms_14k = (mid2.iter().map(|&x| x * x).sum::<f32>() / mid2.len() as f32).sqrt();
+        assert!(
+            rms_14k < 0.01,
+            "14kHz out-of-band energy aliased into 16kHz band: rms={:.4}",
+            rms_14k
         );
     }
 }
