@@ -8,6 +8,8 @@ use anyhow::Result;
 #[cfg(target_os = "macos")]
 use log::error;
 
+use crate::audio::recording_migration::RecordingMigrationReport;
+
 #[cfg(target_os = "macos")]
 use crate::audio::capture::AudioCaptureBackend;
 
@@ -419,10 +421,29 @@ pub async fn get_recording_preferences<R: Runtime>(
 pub async fn set_recording_preferences<R: Runtime>(
     app: AppHandle<R>,
     preferences: RecordingPreferences,
-) -> Result<(), String> {
+) -> Result<RecordingMigrationReport, String> {
+    // 先确认旧目录，保存成功后旧值即被覆盖。
+    let old_folder = load_recording_preferences(&app)
+        .await
+        .ok()
+        .map(|prefs| prefs.save_folder);
+
     save_recording_preferences(&app, &preferences)
         .await
-        .map_err(|e| format!("Failed to save recording preferences: {}", e))
+        .map_err(|e| format!("Failed to save recording preferences: {}", e))?;
+
+    // 目录发生变化时，把已保存的会议文件夹一并迁移到新位置。
+    match old_folder {
+        Some(old_folder) if old_folder != preferences.save_folder => {
+            Ok(crate::audio::recording_migration::migrate_recordings_folder(
+                &app,
+                &old_folder,
+                &preferences.save_folder,
+            )
+            .await)
+        }
+        _ => Ok(RecordingMigrationReport::default()),
+    }
 }
 
 #[tauri::command]

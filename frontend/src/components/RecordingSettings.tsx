@@ -22,6 +22,37 @@ interface RecordingSettingsProps {
   onSave?: (preferences: RecordingPreferences) => void;
 }
 
+interface RecordingMigrationReport {
+  moved: number;
+  skipped: string[];
+  failed: string[];
+}
+
+/** 目录切换后的迁移结果提示。 */
+function notifyMigrationResult(report: RecordingMigrationReport | undefined, folder: string) {
+  if (!report) {
+    toast.success('录音目录已更新', { description: folder });
+    return;
+  }
+
+  const details = [
+    report.moved > 0 ? `已迁移 ${report.moved} 个会议文件夹` : null,
+    report.skipped.length > 0 ? `跳过 ${report.skipped.length} 个（目标目录已存在）` : null,
+    report.failed.length > 0 ? `失败 ${report.failed.length} 个` : null,
+  ].filter(Boolean).join('，');
+
+  if (report.failed.length > 0) {
+    toast.warning('录音目录已更新，部分数据未迁移', {
+      description: `${folder}（${details}：${report.failed.join('；')}）`,
+      duration: 10000,
+    });
+  } else {
+    toast.success('录音目录已更新', {
+      description: details ? `${folder}（${details}）` : folder,
+    });
+  }
+}
+
 export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const [preferences, setPreferences] = useState<RecordingPreferences>({
     save_folder: '',
@@ -111,11 +142,13 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
 
       const newPreferences = { ...preferences, save_folder: selected };
       setPreferences(newPreferences);
-      await invoke('set_recording_preferences', { preferences: newPreferences });
+      const report = await invoke<RecordingMigrationReport>('set_recording_preferences', {
+        preferences: newPreferences,
+      });
       const saved = await invoke<RecordingPreferences>('get_recording_preferences');
       setPreferences(saved);
       onSave?.(saved);
-      toast.success('录音目录已更新', { description: selected });
+      notifyMigrationResult(report, saved.save_folder || selected);
     } catch (error) {
       console.error('Failed to change recordings folder:', error);
       toast.error('更改录音目录失败', {
@@ -128,20 +161,25 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
 
   const handleResetFolder = async () => {
     if (isRecording) return;
+    setSaving(true);
     try {
       const defaultPath = await invoke<string>('get_default_recordings_folder_path');
       const newPreferences = { ...preferences, save_folder: defaultPath };
       setPreferences(newPreferences);
-      await invoke('set_recording_preferences', { preferences: newPreferences });
+      const report = await invoke<RecordingMigrationReport>('set_recording_preferences', {
+        preferences: newPreferences,
+      });
       const saved = await invoke<RecordingPreferences>('get_recording_preferences');
       setPreferences(saved);
       onSave?.(saved);
-      toast.success('已恢复默认录音目录', { description: defaultPath });
+      notifyMigrationResult(report, saved.save_folder || defaultPath);
     } catch (error) {
       console.error('Failed to reset recordings folder:', error);
       toast.error('恢复默认目录失败', {
         description: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      setSaving(false);
     }
   };
 
