@@ -16,3 +16,18 @@ anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.32.0", features = ["full"] }
+
+# knf-rs-sys (pulled in by pyannote-rs) picks its CMake build type from
+# cfg!(debug_assertions) in its build script: dev builds produce a Debug C++
+# library (MDd), while whisper-rs-sys is always RelWithDebInfo (MD). Mixing the
+# two CRTs fails to link (LNK2038). Override debug assertions for this one build
+# script only so it compiles in Release and matches whisper-rs-sys.
+#
+# Do NOT apply this to the whole build-override profile: tauri's generated
+# command table gates `ResolvedCommand::referenced_by` on debug_assertions, and
+# a mismatch between the build script and the crate fails to compile.
+[profile.dev.package.knf-rs-sys]
+debug-assertions = false
+
+[profile.test.package.knf-rs-sys]
+debug-assertions = false
