@@ -17,6 +17,7 @@ import {
   readCachedDetectedSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
+import { applyGlossary, readMeetingNotes } from '@/lib/meeting-notes';
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -103,6 +104,8 @@ export function useSummaryGeneration({
   visibleMeetingIdRef.current = meeting.id;
   const generationIdRef = useRef(0);
   const activeProcessIdRef = useRef<string | null>(null);
+  // Last user-provided context, so regeneration keeps it.
+  const regenerationContextRef = useRef('');
   const { startSummaryPolling, stopSummaryPolling } = useSidebar();
 
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
@@ -373,7 +376,26 @@ export function useSummaryGeneration({
     }
   }, []);
 
-  const buildSummaryTranscriptPayload = useCallback((allTranscripts: Transcript[]) => {
+  const loadSummaryLabels = useCallback(async () => {
+    try {
+      const notes = await readMeetingNotes(meeting.id);
+      const speakerNames = notes.speaker_names ?? {};
+      const glossary =
+        typeof notes.summary_context?.glossary === 'string'
+          ? notes.summary_context.glossary
+          : '';
+      return { speakerNames, glossary };
+    } catch (error) {
+      console.warn('Failed to load speaker names/glossary for summary:', error);
+      return { speakerNames: {} as Record<string, string>, glossary: '' };
+    }
+  }, [meeting.id]);
+
+  const buildSummaryTranscriptPayload = useCallback((
+    allTranscripts: Transcript[],
+    speakerNames: Record<string, string> = {},
+    glossary: string = ''
+  ) => {
     const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
       if (seconds === undefined) {
         return fallbackTimestamp;
@@ -381,12 +403,19 @@ export function useSummaryGeneration({
       const totalSecs = Math.floor(seconds);
       return `[${Math.floor(totalSecs / 60).toString().padStart(2, '0')}:${(totalSecs % 60).toString().padStart(2, '0')}]`;
     };
+    const speakerLabel = (speaker: string | null | undefined): string => {
+      if (!speaker) return '';
+      return `${speakerNames[speaker] ?? `说话人 ${speaker}`}: `;
+    };
+    const corrected = (text: string) => (glossary ? applyGlossary(text, glossary) : text);
 
     return {
       transcriptText: allTranscripts
-        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
+        .map((transcript) =>
+          `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${speakerLabel(transcript.speaker)}${corrected(transcript.text)}`
+        )
         .join('\n'),
-      transcriptTexts: allTranscripts.map((transcript) => transcript.text),
+      transcriptTexts: allTranscripts.map((transcript) => corrected(transcript.text)),
     };
   }, []);
 
@@ -439,8 +468,11 @@ export function useSummaryGeneration({
       return;
     }
 
+    const { speakerNames, glossary } = await loadSummaryLabels();
+
+    regenerationContextRef.current = customPrompt;
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts),
+      ...buildSummaryTranscriptPayload(allTranscripts, speakerNames, glossary),
       customPrompt,
     });
   }, [
@@ -464,8 +496,11 @@ export function useSummaryGeneration({
       return;
     }
 
+    const { speakerNames, glossary } = await loadSummaryLabels();
+
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts),
+      ...buildSummaryTranscriptPayload(allTranscripts, speakerNames, glossary),
+      customPrompt: regenerationContextRef.current,
       isRegeneration: true
     });
   }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);

@@ -25,6 +25,8 @@ interface SummaryGeneratorButtonGroupProps {
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   onGenerateSummary: (customPrompt: string) => Promise<void>;
+  /** Opens the summary context dialog instead of generating immediately. */
+  onRequestGenerate?: () => void;
   onStopGeneration: () => void;
   customPrompt: string;
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
@@ -42,6 +44,7 @@ export function SummaryGeneratorButtonGroup({
   setModelConfig,
   onSaveModelConfig,
   onGenerateSummary,
+  onRequestGenerate,
   onStopGeneration,
   customPrompt,
   summaryStatus,
@@ -101,7 +104,11 @@ export function SummaryGeneratorButtonGroup({
           size="sm"
           className="bg-gradient-to-r from-blue-50 dark:from-blue-950/40 to-purple-50 dark:to-purple-950/40 hover:from-blue-100 dark:hover:from-blue-900/50 hover:to-purple-100 dark:hover:to-purple-900/50 border-blue-200 dark:border-blue-900 px-3 gap-2"
           onClick={() => {
-            void onGenerateSummary(customPrompt);
+            if (onRequestGenerate) {
+              onRequestGenerate();
+            } else {
+              void onGenerateSummary(customPrompt);
+            }
           }}
           disabled={isModelConfigLoading}
           title={

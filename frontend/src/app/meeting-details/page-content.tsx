@@ -19,6 +19,16 @@ import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
 import { useConfig } from '@/contexts/ConfigContext';
+import {
+  composeSummaryContextPrompt,
+  EMPTY_SUMMARY_CONTEXT,
+  listMeetingSpeakers,
+  readSpeakerNames,
+  readSummaryContext,
+  type SummaryContext,
+} from '@/lib/meeting-notes';
+import { SpeakerManagerDialog } from '@/components/MeetingDetails/SpeakerManagerDialog';
+import { SummaryContextDialog } from '@/components/MeetingDetails/SummaryContextDialog';
 
 export default function PageContent({
   meeting,
@@ -63,6 +73,22 @@ export default function PageContent({
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
   const [showTranscriptPane, setShowTranscriptPane] = useState<boolean>(true);
   const [showSummaryPane, setShowSummaryPane] = useState<boolean>(true);
+  const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
+  const [speakerDialogOpen, setSpeakerDialogOpen] = useState(false);
+
+  // Load speaker display names (speaker id → name) for transcript labels.
+  const loadSpeakerNames = useCallback(async () => {
+    try {
+      const names = await readSpeakerNames(meeting.id);
+      setSpeakerNames(names);
+    } catch (error) {
+      console.warn('Failed to load speaker names:', error);
+    }
+  }, [meeting.id]);
+
+  useEffect(() => {
+    void loadSpeakerNames();
+  }, [loadSpeakerNames]);
 
   useEffect(() => {
     try {
@@ -115,6 +141,22 @@ export default function PageContent({
   const autoSwitchedSummaryMeetingIdsRef = useRef(new Set<string>());
   const manuallySelectedTabMeetingIdsRef = useRef(new Set<string>());
   const autoGenerationStartedMeetingIdRef = useRef<string | null>(null);
+
+  // Summary context (topics / participants / background / references)
+  const [summaryContext, setSummaryContext] = useState<SummaryContext>(EMPTY_SUMMARY_CONTEXT);
+  const [contextDialogOpen, setContextDialogOpen] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    readSummaryContext(meeting.id)
+      .then((context) => {
+        if (!cancelled) setSummaryContext(context);
+      })
+      .catch((error) => console.warn('Failed to load summary context:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [meeting.id]);
 
   // Sidebar context
   const { serverAddress } = useSidebar();
@@ -178,6 +220,23 @@ export default function PageContent({
     onOpenModelSettings: handleOpenModelSettings,
   });
 
+  // Generate a summary using the dialog-provided context plus speaker roster.
+  const handleGenerateWithContext = useCallback(
+    async (context: SummaryContext) => {
+      setSummaryContext(context);
+      let roster: Awaited<ReturnType<typeof listMeetingSpeakers>> = [];
+      try {
+        roster = await listMeetingSpeakers(meeting.id);
+      } catch (error) {
+        console.warn('Failed to load speaker roster for summary context:', error);
+      }
+      await summaryGeneration.handleGenerateSummary(
+        composeSummaryContextPrompt(context, roster)
+      );
+    },
+    [meeting.id, summaryGeneration]
+  );
+
   const copyOperations = useCopyOperations({
     meeting,
     transcripts: meetingData.transcripts,
@@ -216,7 +275,10 @@ export default function PageContent({
     autoGenerationStartedMeetingIdRef.current = meeting.id;
     console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
     onAutoGenerateComplete?.();
-    void summaryGeneration.handleGenerateSummary('');
+    // Auto-generation reuses the saved meeting context; it never prompts.
+    void summaryGeneration.handleGenerateSummary(
+      composeSummaryContextPrompt(summaryContext)
+    );
   }, [
     shouldAutoGenerate,
     meeting.id,
@@ -307,6 +369,8 @@ export default function PageContent({
               meetingFolderPath={meeting.folder_path}
               onRefetchTranscripts={onRefetchTranscripts}
               onSegmentClick={!isRecording ? handleTranscriptSegmentClick : undefined}
+              speakerNames={speakerNames}
+              onManageSpeakers={() => setSpeakerDialogOpen(true)}
             />
           }
           summary={
@@ -325,6 +389,7 @@ export default function PageContent({
               setModelConfig={setModelConfig}
               onSaveModelConfig={handleSaveModelConfig}
               onGenerateSummary={summaryGeneration.handleGenerateSummary}
+              onRequestGenerate={() => setContextDialogOpen(true)}
               onStopGeneration={summaryGeneration.handleStopGeneration}
               customPrompt={customPrompt}
               onSaveSummary={meetingData.handleSaveSummary}
@@ -342,6 +407,27 @@ export default function PageContent({
           }
         />
       </div>
+
+      <SpeakerManagerDialog
+        open={speakerDialogOpen}
+        onOpenChange={setSpeakerDialogOpen}
+        meetingId={meeting.id}
+        speakerNames={speakerNames}
+        onNamesChanged={setSpeakerNames}
+      />
+
+      <SummaryContextDialog
+        open={contextDialogOpen}
+        onOpenChange={setContextDialogOpen}
+        meetingId={meeting.id}
+        initialContext={summaryContext}
+        isSubmitting={
+          summaryGeneration.summaryStatus === 'processing'
+          || summaryGeneration.summaryStatus === 'summarizing'
+          || summaryGeneration.summaryStatus === 'regenerating'
+        }
+        onSubmit={handleGenerateWithContext}
+      />
     </motion.div>
   );
 }
