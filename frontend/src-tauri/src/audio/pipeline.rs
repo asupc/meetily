@@ -24,6 +24,20 @@ use super::vad::{ContinuousVadProcessor};
 /// during continuous speech is tracked separately in #756.
 const VAD_REDEMPTION_TIME_MS: u32 = 500;
 
+/// Hard cap on one live utterance, in 16kHz samples (30s).
+///
+/// 500ms redemption alone does not bound a segment: continuous audio (system
+/// audio, podcasts, a long monologue) can go minutes without a pause that long,
+/// and the VAD then keeps one segment open until recording stops. That single
+/// multi-minute clip is what made live transcripts sparse and fragmented — the
+/// batch paths (`import.rs`/`retranscription.rs`) already split at 25s, which is
+/// why re-transcribing the same audio produced cleaner, more numerous segments.
+///
+/// The cap sits slightly above the worker's 25s split target
+/// (`transcription/worker.rs`), so the worker can still cut the capped segment at
+/// a real silence point instead of at this hard boundary.
+const MAX_LIVE_SEGMENT_SAMPLES: usize = 30 * 16000;
+
 #[cfg(all(test, target_os = "linux"))]
 mod linux_mixing_tests {
     use super::*;
@@ -1058,11 +1072,12 @@ impl AudioPipeline {
         // indefinitely and withheld live transcript emission, so live and batch
         // deliberately diverge. Bounded live segments under continuous speech
         // are tracked in #756.
-        let vad_processor =
-            ContinuousVadProcessor::new(sample_rate, VAD_REDEMPTION_TIME_MS)?;
+        let vad_processor = ContinuousVadProcessor::new(sample_rate, VAD_REDEMPTION_TIME_MS)?
+            .with_max_segment_samples(MAX_LIVE_SEGMENT_SAMPLES);
         info!(
-            "VAD-driven pipeline: segments dispatched per speech burst (redemption_time={}ms)",
-            VAD_REDEMPTION_TIME_MS
+            "VAD-driven pipeline: segments dispatched per speech burst (redemption_time={}ms, max_segment={}s)",
+            VAD_REDEMPTION_TIME_MS,
+            MAX_LIVE_SEGMENT_SAMPLES / 16000
         );
 
         // Initialize professional audio mixing components

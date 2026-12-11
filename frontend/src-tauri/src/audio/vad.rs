@@ -34,6 +34,10 @@ pub struct ContinuousVadProcessor {
     speech_start_sample: usize,
     last_logged_state: bool,
     large_speech_buffer_warned: bool,
+    /// Optional hard cap on one utterance's length. `None` keeps the raw silero
+    /// behaviour, where continuous audio (system audio, podcasts) never yields a
+    /// `SpeechEnd` because no pause is ever long enough. See [`with_max_segment_samples`].
+    max_segment_samples: Option<usize>,
 }
 
 impl ContinuousVadProcessor {
@@ -116,7 +120,21 @@ impl ContinuousVadProcessor {
             speech_start_sample: 0,
             last_logged_state: false,
             large_speech_buffer_warned: false,
+            max_segment_samples: None,
         })
+    }
+
+    /// Bound a single utterance to `max_samples` (16kHz samples, i.e. the VAD rate).
+    ///
+    /// Without a cap, a stream with no silence long enough to satisfy
+    /// `redemption_time` keeps one segment open until the recording ends: the live
+    /// pipeline would then hand Whisper a multi-minute clip, which decodes as
+    /// several context-free 30s windows and comes back fragmented and hallucinated.
+    /// When the cap is hit mid-utterance the segment is cut and the VAD session is
+    /// reset so the next samples start a fresh utterance.
+    pub fn with_max_segment_samples(mut self, max_samples: usize) -> Self {
+        self.max_segment_samples = Some(max_samples.max(1));
+        self
     }
 
     /// Process incoming audio samples and return any complete speech segments
@@ -349,6 +367,52 @@ impl ContinuousVadProcessor {
         // Accumulate speech if we're currently in a speech state
         if self.in_speech {
             self.current_speech.extend_from_slice(chunk);
+        }
+
+        // Hard cap: continuous audio (system audio, podcasts) may never contain a
+        // pause long enough for `redemption_time`, so silero never emits SpeechEnd
+        // and one utterance stays open until the recording ends. Cut here so Whisper
+        // never receives a multi-minute clip.
+        if let Some(max_samples) = self.max_segment_samples {
+            if self.in_speech && self.session.current_speech_samples() >= max_samples {
+                // The VAD runs in 30ms frames, so the buffered speech can overshoot
+                // the cap by up to one frame. Trim to exactly `max_samples` so the
+                // bound holds; the dropped tail is silence-adjacent audio at most one
+                // frame long.
+                let mut speech_samples = self.session.get_current_speech().to_vec();
+                if speech_samples.len() > max_samples {
+                    speech_samples.truncate(max_samples);
+                }
+                if !speech_samples.is_empty() {
+                    let start_ms = self.speech_start_sample as f64
+                        / VAD_SAMPLE_RATE as f64
+                        * 1000.0;
+                    let end_ms = start_ms
+                        + (speech_samples.len() as f64 / VAD_SAMPLE_RATE as f64) * 1000.0;
+                    debug!(
+                        "VAD: utterance hit {}-sample cap; cutting {:.0}ms-{:.0}ms",
+                        max_samples, start_ms, end_ms
+                    );
+                    self.speech_segments.push_back(SpeechSegment {
+                        samples: speech_samples,
+                        start_timestamp_ms: start_ms,
+                        end_timestamp_ms: end_ms,
+                        confidence: 0.8, // Arbitrary cut point, not a natural endpoint
+                    });
+                }
+
+                // Reset the VAD's speech state so the ongoing utterance is not
+                // re-emitted at flush time and the next speech start re-anchors at the
+                // cut point. `reset()` clears the recurrent state and speech start but
+                // leaves the audio buffer intact (silero trims it on a natural
+                // SpeechEnd), so its index bookkeeping stays consistent.
+                self.session.reset();
+                self.current_speech.clear();
+                self.in_speech = false;
+                self.last_logged_state = false;
+                self.speech_start_sample = self.processed_samples + chunk.len();
+                self.large_speech_buffer_warned = false;
+            }
         }
 
         self.processed_samples += chunk.len();
@@ -716,6 +780,81 @@ mod tests {
             processor.processed_samples,
             processor.speech_start_sample as f64 / VAD_SAMPLE_RATE as f64,
             processor.processed_samples as f64 / VAD_SAMPLE_RATE as f64,
+        );
+    }
+
+    /// A hard cap must bound every segment, so continuous speech that would
+    /// otherwise be one long utterance is cut into several. Compared against the
+    /// same audio processed without a cap, so the assertion does not depend on how
+    /// many pauses Silero happens to find in the synthetic signal.
+    #[test]
+    fn test_max_segment_cap_bounds_utterance_length() {
+        let sample_rate = 16000;
+        let cap_samples = 3 * sample_rate as usize; // 3s
+        // Speech bursts separated by 200ms gaps (shorter than any realistic pause),
+        // with a redemption time large enough that the VAD can never close a segment
+        // on its own. Only the cap can bound an utterance here, which isolates the
+        // behaviour under test from Silero's own endpointing.
+        let speech_part = generate_test_audio_with_speech(5.0, sample_rate);
+        let gap = vec![0.0f32; (0.2 * sample_rate as f32) as usize];
+        let target = 30 * sample_rate as usize;
+        let mut audio = Vec::with_capacity(target + speech_part.len());
+        while audio.len() < target {
+            audio.extend_from_slice(&speech_part);
+            audio.extend_from_slice(&gap);
+        }
+
+        let run = |cap: Option<usize>| {
+            let mut processor = ContinuousVadProcessor::new(sample_rate, 600_000)
+                .expect("Failed to create processor");
+            if let Some(cap) = cap {
+                processor = processor.with_max_segment_samples(cap);
+            }
+            let mut segments = Vec::new();
+            for chunk in audio.chunks(16_000) {
+                segments.extend(processor.process_audio(chunk).expect("process_audio failed"));
+            }
+            segments.extend(processor.flush().expect("flush failed"));
+            segments
+        };
+
+        let baseline = run(None);
+        let capped = run(Some(cap_samples));
+
+        let baseline_max = baseline.iter().map(|s| s.samples.len()).max().unwrap_or(0);
+        assert!(
+            baseline_max > cap_samples,
+            "fixture does not exercise the cap: longest baseline segment {} <= cap {}",
+            baseline_max,
+            cap_samples
+        );
+        for segment in &capped {
+            assert!(
+                segment.samples.len() <= cap_samples,
+                "segment exceeded cap: {} samples (cap {})",
+                segment.samples.len(),
+                cap_samples
+            );
+            let ts_duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
+            let payload_duration_ms =
+                segment.samples.len() as f64 / sample_rate as f64 * 1000.0;
+            assert!(
+                (ts_duration_ms - payload_duration_ms).abs() < 1.0,
+                "timestamps ({:.1}ms) disagree with payload ({:.1}ms)",
+                ts_duration_ms,
+                payload_duration_ms
+            );
+        }
+
+        // A cap cut must not cause the already-emitted audio to be emitted again by
+        // flush(): the capped run's total payload must stay close to the baseline's.
+        let capped_total: usize = capped.iter().map(|s| s.samples.len()).sum();
+        let baseline_total: usize = baseline.iter().map(|s| s.samples.len()).sum();
+        assert!(
+            capped_total <= baseline_total + sample_rate as usize,
+            "cap emitted more audio than the baseline ({} vs {}), suggesting duplicated segments",
+            capped_total,
+            baseline_total
         );
     }
 

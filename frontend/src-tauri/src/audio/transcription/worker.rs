@@ -4,6 +4,8 @@
 
 use super::engine::TranscriptionEngine;
 use super::provider::TranscriptionError;
+use crate::audio::common::split_segment_at_silence;
+use crate::audio::vad::SpeechSegment;
 use crate::audio::AudioChunk;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,42 @@ fn should_emit_transcript(text: &str) -> bool {
 
 fn should_log_transcript_snippet(accepted_count: u64) -> bool {
     accepted_count <= 5 || accepted_count % 25 == 0
+}
+
+/// Target length for one ASR request, in 16kHz samples (25s), matching the batch
+/// paths. Whisper decodes in fixed 30s windows without cross-window context
+/// (`set_no_context(true)`), so a clip longer than that is decoded as several
+/// context-free windows and comes back fragmented.
+const MAX_ASR_CHUNK_SAMPLES: usize = 25 * 16000;
+
+/// Split an oversized live chunk at a silence point, preserving real timestamps.
+///
+/// The live VAD now caps utterances, but a capped segment ends at an arbitrary
+/// sample, so cutting it at the lowest-energy window gives Whisper a natural
+/// boundary instead. Returns a single chunk unchanged when it is short enough.
+fn split_oversized_chunk(chunk: &AudioChunk) -> Vec<AudioChunk> {
+    if chunk.data.len() <= MAX_ASR_CHUNK_SAMPLES {
+        return vec![chunk.clone()];
+    }
+
+    let segment = SpeechSegment {
+        samples: chunk.data.clone(),
+        start_timestamp_ms: chunk.timestamp * 1000.0,
+        end_timestamp_ms: chunk.timestamp * 1000.0
+            + (chunk.data.len() as f64 / chunk.sample_rate as f64) * 1000.0,
+        confidence: 1.0,
+    };
+
+    split_segment_at_silence(&segment, MAX_ASR_CHUNK_SAMPLES)
+        .into_iter()
+        .map(|sub| AudioChunk {
+            data: sub.samples,
+            sample_rate: chunk.sample_rate,
+            timestamp: sub.start_timestamp_ms / 1000.0,
+            chunk_id: chunk.chunk_id,
+            device_type: chunk.device_type.clone(),
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -251,89 +289,129 @@ pub fn start_transcription_task<R: Runtime>(
                         .max_queue_depth
                         .max(queued.saturating_sub(completed_before));
 
-                    let chunk_timestamp = chunk.timestamp;
                     let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
                     let processing_started = Instant::now();
 
                     if !engine_clone.is_model_loaded().await {
                         stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                     } else {
-                        match transcribe_chunk_with_provider(&engine_clone, chunk, &app_clone).await {
-                            Ok((transcript, confidence_opt, is_partial)) => {
-                                if let Some(confidence) = confidence_opt {
-                                    stats.confidence_total += confidence as f64;
-                                    stats.confidence_count += 1;
+                        // A capped VAD utterance can still exceed one Whisper window;
+                        // split it at silence so each request stays context-complete.
+                        let parts = split_oversized_chunk(&chunk);
+                        if parts.len() > 1 {
+                            debug!(
+                                "Split oversized {:.1}s chunk into {} parts",
+                                chunk_duration,
+                                parts.len()
+                            );
+                        }
+
+                        for part in parts {
+                            let part_start = part.timestamp;
+                            let part_duration =
+                                part.data.len() as f64 / part.sample_rate as f64;
+                            let (transcript, confidence_opt, is_partial) =
+                                match transcribe_chunk_with_provider(
+                                    &engine_clone,
+                                    part,
+                                    &app_clone,
+                                )
+                                .await
+                                {
+                                    Ok(result) => result,
+                                    Err(TranscriptionError::AudioTooShort { .. }) => {
+                                        stats.too_short += 1;
+                                        continue;
+                                    }
+                                    Err(TranscriptionError::ModelNotLoaded) => {
+                                        stats.record_failure(
+                                            WorkerFailureCategory::ModelNotLoaded,
+                                        );
+                                        continue;
+                                    }
+                                    Err(error @ TranscriptionError::EngineFailed(_)) => {
+                                        stats.record_failure(
+                                            WorkerFailureCategory::EngineFailed,
+                                        );
+                                        warn!("Transcription engine failed: {}", error);
+                                        let _ = app_clone.emit(
+                                            "transcription-warning",
+                                            error.to_string(),
+                                        );
+                                        continue;
+                                    }
+                                    Err(error @ TranscriptionError::UnsupportedLanguage(_)) => {
+                                        stats.record_failure(
+                                            WorkerFailureCategory::UnsupportedLanguage,
+                                        );
+                                        let _ = app_clone.emit(
+                                            "transcription-warning",
+                                            error.to_string(),
+                                        );
+                                        continue;
+                                    }
+                                };
+
+                            if let Some(confidence) = confidence_opt {
+                                stats.confidence_total += confidence as f64;
+                                stats.confidence_count += 1;
+                            }
+
+                            if should_emit_transcript(&transcript) {
+                                if SPEECH_DETECTED_EMITTED
+                                    .compare_exchange(
+                                        false,
+                                        true,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    )
+                                    .is_ok()
+                                    && app_clone
+                                        .emit(
+                                            "speech-detected",
+                                            serde_json::json!({
+                                                "message": "Speech activity detected"
+                                            }),
+                                        )
+                                        .is_err()
+                                {
+                                    stats.record_failure(
+                                        WorkerFailureCategory::SpeechDetectedEmit,
+                                    );
                                 }
 
-                                if should_emit_transcript(&transcript) {
-                                    if SPEECH_DETECTED_EMITTED
-                                        .compare_exchange(
-                                            false,
-                                            true,
-                                            Ordering::SeqCst,
-                                            Ordering::SeqCst,
-                                        )
-                                        .is_ok()
-                                        && app_clone
-                                            .emit(
-                                                "speech-detected",
-                                                serde_json::json!({
-                                                    "message": "Speech activity detected"
-                                                }),
-                                            )
-                                            .is_err()
-                                    {
-                                        stats.record_failure(WorkerFailureCategory::SpeechDetectedEmit);
-                                    }
+                                let sequence_id =
+                                    SEQUENCE_COUNTER.fetch_add(1, Ordering::SeqCst);
+                                let update = TranscriptUpdate {
+                                    text: transcript,
+                                    timestamp: format_current_timestamp(),
+                                    source: "Audio".to_string(),
+                                    sequence_id,
+                                    chunk_start_time: part_start,
+                                    is_partial,
+                                    confidence: confidence_opt.unwrap_or(0.85),
+                                    audio_start_time: part_start,
+                                    audio_end_time: part_start + part_duration,
+                                    duration: part_duration,
+                                };
 
-                                    let sequence_id =
-                                        SEQUENCE_COUNTER.fetch_add(1, Ordering::SeqCst);
-                                    let update = TranscriptUpdate {
-                                        text: transcript,
-                                        timestamp: format_current_timestamp(),
-                                        source: "Audio".to_string(),
-                                        sequence_id,
-                                        chunk_start_time: chunk_timestamp,
-                                        is_partial,
-                                        confidence: confidence_opt.unwrap_or(0.85),
-                                        audio_start_time: chunk_timestamp,
-                                        audio_end_time: chunk_timestamp + chunk_duration,
-                                        duration: chunk_duration,
-                                    };
-
-                                    if app_clone.emit("transcript-update", &update).is_ok() {
-                                        stats.emitted += 1;
-                                        #[cfg(debug_assertions)]
-                                        if should_log_transcript_snippet(stats.emitted) {
-                                            debug!(
-                                                "accepted transcript result #{}: {}",
-                                                stats.emitted,
-                                                crate::utils::log_snippet(&update.text, 200)
-                                            );
-                                        }
-                                    } else {
-                                        stats.record_failure(WorkerFailureCategory::TranscriptUpdateEmit);
+                                if app_clone.emit("transcript-update", &update).is_ok() {
+                                    stats.emitted += 1;
+                                    #[cfg(debug_assertions)]
+                                    if should_log_transcript_snippet(stats.emitted) {
+                                        debug!(
+                                            "accepted transcript result #{}: {}",
+                                            stats.emitted,
+                                            crate::utils::log_snippet(&update.text, 200)
+                                        );
                                     }
                                 } else {
-                                    stats.empty += 1;
+                                    stats.record_failure(
+                                        WorkerFailureCategory::TranscriptUpdateEmit,
+                                    );
                                 }
-                            }
-                            Err(TranscriptionError::AudioTooShort { .. }) => {
-                                stats.too_short += 1;
-                            }
-                            Err(TranscriptionError::ModelNotLoaded) => {
-                                stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
-                            }
-                            Err(error @ TranscriptionError::EngineFailed(_)) => {
-                                stats.record_failure(WorkerFailureCategory::EngineFailed);
-                                warn!("Transcription engine failed: {}", error);
-                                let _ =
-                                    app_clone.emit("transcription-warning", error.to_string());
-                            }
-                            Err(error @ TranscriptionError::UnsupportedLanguage(_)) => {
-                                stats.record_failure(WorkerFailureCategory::UnsupportedLanguage);
-                                let _ =
-                                    app_clone.emit("transcription-warning", error.to_string());
+                            } else {
+                                stats.empty += 1;
                             }
                         }
                     }
