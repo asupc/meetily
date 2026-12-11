@@ -74,15 +74,17 @@ const TranscriptSegment = memo(function TranscriptSegment({
     text,
     isStreaming,
     showConfidence,
+    showSpeaker,
     onSegmentClick,
 }: {
     segment: TranscriptSegmentData;
     text: string;
     isStreaming: boolean;
     showConfidence: boolean;
+    showSpeaker: boolean;
     onSegmentClick?: (segment: TranscriptSegmentData) => void;
 }) {
-    const { id, timestamp, confidence } = segment;
+    const { id, timestamp, confidence, speaker, speakerName } = segment;
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
     const isClickable = Boolean(onSegmentClick);
 
@@ -131,6 +133,11 @@ const TranscriptSegment = memo(function TranscriptSegment({
                     </TooltipContent>
                 </Tooltip>
                 <div className="flex-1">
+                    {showSpeaker && speaker && (
+                        <p className="mb-1 text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                            {speakerName || `说话人 ${speaker}`}
+                        </p>
+                    )}
                     {isStreaming ? (
                         <div className="bg-muted/80 border border-border rounded-lg px-3 py-2">
                             <p className="text-sm text-foreground leading-relaxed">{displayText}</p>
@@ -319,6 +326,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         {virtualizer.getVirtualItems().map((virtualRow) => {
                             const segment = segments[virtualRow.index];
                             const isStreaming = streamingSegmentId === segment.id;
+                            const previousSpeaker = segments[virtualRow.index - 1]?.speaker;
+                            const showSpeaker = Boolean(segment.speaker) && segment.speaker !== previousSpeaker;
 
                             return (
                                 <div
@@ -338,6 +347,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         text={getDisplayText(segment)}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        showSpeaker={showSpeaker}
                                         onSegmentClick={!isRecording ? onSegmentClick : undefined}
                                     />
                                 </div>
@@ -378,8 +388,10 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                 // Simple rendering for small lists (better animations)
                 <>
                     <div className="space-y-1">
-                        {segments.map((segment) => {
+                        {segments.map((segment, index) => {
                             const isStreaming = streamingSegmentId === segment.id;
+                            const previousSpeaker = segments[index - 1]?.speaker;
+                            const showSpeaker = Boolean(segment.speaker) && segment.speaker !== previousSpeaker;
 
                             return (
                                 <motion.div
@@ -393,6 +405,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         text={getDisplayText(segment)}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        showSpeaker={showSpeaker}
                                         onSegmentClick={!isRecording ? onSegmentClick : undefined}
                                     />
                                 </motion.div>

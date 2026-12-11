@@ -665,6 +665,19 @@ async fn run_import<R: Runtime>(
 
     emit_progress(&app, "complete", 100, "导入完成");
 
+    // Speaker diarization for imported audio, when the models are available.
+    if crate::diarization::engine::models_ready(&app) {
+        let app_for_diarization = app.clone();
+        let meeting_id_for_diarization = meeting_id.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::diarization::commands::run_diarization_for_meeting(
+                app_for_diarization,
+                meeting_id_for_diarization,
+            )
+            .await;
+        });
+    }
+
     Ok(ImportResult {
         meeting_id,
         title,

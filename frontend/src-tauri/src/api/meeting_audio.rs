@@ -55,7 +55,7 @@ fn read_audio_hint(folder: &Path) -> io::Result<Option<String>> {
     Ok(metadata.audio_file)
 }
 
-fn find_meeting_audio(folder: &Path) -> io::Result<Option<PathBuf>> {
+pub(crate) fn find_meeting_audio(folder: &Path) -> io::Result<Option<PathBuf>> {
     if !folder.is_absolute() || has_parent_component(folder) {
         return Err(invalid_recording());
     }

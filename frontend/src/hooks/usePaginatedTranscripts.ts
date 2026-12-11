@@ -8,6 +8,8 @@ interface UsePaginatedTranscriptsProps {
     meetingId: string | null;
     /** Optional initial timestamp (in seconds) from URL for loading the correct page */
     initialTimestamp?: number;
+    /** Speaker id → display name map used to label transcript segments. */
+    speakerNames?: Record<string, string>;
 }
 
 interface UsePaginatedTranscriptsReturn {
@@ -30,19 +32,25 @@ interface UsePaginatedTranscriptsReturn {
 /**
  * Convert Transcript array to TranscriptSegmentData for virtualized display
  */
-function convertTranscriptsToSegments(transcripts: Transcript[]): TranscriptSegmentData[] {
+function convertTranscriptsToSegments(
+    transcripts: Transcript[],
+    speakerNames: Record<string, string> = {}
+): TranscriptSegmentData[] {
     return transcripts.map(t => ({
         id: t.id,
         timestamp: t.audio_start_time ?? 0,
         endTime: t.audio_end_time,
         text: t.text,
         confidence: t.confidence,
+        speaker: t.speaker ?? null,
+        speakerName: t.speaker ? speakerNames[t.speaker] : undefined,
     }));
 }
 
 export function usePaginatedTranscripts({
     meetingId,
     initialTimestamp,
+    speakerNames = {},
 }: UsePaginatedTranscriptsProps): UsePaginatedTranscriptsReturn {
     const [metadata, setMetadata] = useState<MeetingMetadata | null>(null);
     const [transcripts, setTranscripts] = useState<Transcript[]>([]);
@@ -202,8 +210,8 @@ export function usePaginatedTranscripts({
 
     // Convert to segments (memoized)
     const segments = useMemo(() =>
-        convertTranscriptsToSegments(transcripts),
-        [transcripts]
+        convertTranscriptsToSegments(transcripts, speakerNames),
+        [transcripts, speakerNames]
     );
 
     return {

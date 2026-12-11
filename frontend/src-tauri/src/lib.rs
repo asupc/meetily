@@ -41,6 +41,7 @@ pub mod audio;
 pub mod config;
 pub mod console_utils;
 pub mod database;
+pub mod diarization;
 pub mod doodle;
 pub mod notifications;
 pub mod ollama;
@@ -688,6 +689,9 @@ pub fn run() {
             // Set Parakeet models directory
             parakeet_engine::commands::set_models_directory(&_app.handle());
 
+            // Set diarization models directory (speaker recognition)
+            diarization::commands::set_models_directory(&_app.handle());
+
             // Initialize Parakeet engine on startup
             tauri::async_runtime::spawn(async {
                 if let Err(e) = parakeet_engine::commands::parakeet_init().await {
@@ -843,6 +847,13 @@ pub fn run() {
             api::api_get_meeting,
             api::api_get_meeting_metadata,
             api::api_get_meeting_transcripts,
+            diarization::commands::api_run_diarization,
+            diarization::commands::api_list_meeting_speakers,
+            diarization::commands::api_rename_speaker,
+            diarization::commands::api_get_meeting_notes,
+            diarization::commands::api_save_meeting_notes,
+            diarization::commands::diarization_model_status,
+            diarization::commands::diarization_download_model,
             api::api_save_meeting_title,
             api::api_save_transcript,
             api::open_meeting_folder,

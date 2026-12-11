@@ -33,6 +33,11 @@ interface TranscriptPanelProps {
 
   // Audio playback jump callback
   onSegmentClick?: (segment: TranscriptSegmentData) => void;
+
+  // Speaker id → display name map for labeling segments
+  speakerNames?: Record<string, string>;
+  // Open the speaker rename dialog
+  onManageSpeakers?: () => void;
 }
 
 export function TranscriptPanel({
@@ -54,6 +59,8 @@ export function TranscriptPanel({
   meetingFolderPath,
   onRefetchTranscripts,
   onSegmentClick,
+  speakerNames = {},
+  onManageSpeakers,
 }: TranscriptPanelProps) {
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
 
@@ -75,8 +82,10 @@ export function TranscriptPanel({
       endTime: t.audio_end_time,
       text: t.text,
       confidence: t.confidence,
+      speaker: t.speaker ?? null,
+      speakerName: t.speaker ? speakerNames[t.speaker] : undefined,
     }));
-  }, [transcripts, usePagination, segments]);
+  }, [transcripts, usePagination, segments, speakerNames]);
 
   const effectiveTranscriptCount = usePagination
     ? (totalCount ?? convertedSegments.length)
@@ -95,6 +104,7 @@ export function TranscriptPanel({
           meetingFolderPath={meetingFolderPath}
           onRefetchTranscripts={onRefetchTranscripts}
           onOpenRetranscribe={canTranscribeAudio ? () => setShowRetranscribeDialog(true) : undefined}
+          onManageSpeakers={onManageSpeakers}
         />
       </div>
 

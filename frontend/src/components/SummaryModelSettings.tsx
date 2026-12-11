@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
+import { DiarizationModelSettings } from '@/components/DiarizationModelSettings';
 import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
 import { Sparkles, Bot } from 'lucide-react';
@@ -148,6 +149,8 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       </div>
 
       <SummaryLanguageSettings />
+
+      <DiarizationModelSettings />
 
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
         <div className="flex items-start gap-3.5 mb-5">

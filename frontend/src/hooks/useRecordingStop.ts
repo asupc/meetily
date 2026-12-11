@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -301,6 +302,12 @@ export function useRecordingStop(
           console.log('✅ Successfully saved COMPLETE meeting with ID:', meetingId);
           console.log('   Transcripts:', freshTranscripts.length);
           console.log('   folder_path:', folderPath);
+
+          // Kick off speaker diarization in the background. It must not block
+          // navigation; failures are surfaced on the meeting page instead.
+          void invoke('api_run_diarization', { meetingId }).catch((error) => {
+            console.warn('Failed to start speaker diarization:', error);
+          });
 
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();

@@ -35,6 +35,8 @@ pub struct Transcript {
     pub audio_start_time: Option<f64>,
     pub audio_end_time: Option<f64>,
     pub duration: Option<f64>,
+    // Diarization speaker id (e.g. "1"), NULL until diarization runs.
+    pub speaker: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -127,4 +129,15 @@ pub struct TranscriptSetting {
     #[sqlx(rename = "openaiApiKey")]
     #[serde(rename = "openaiApiKey")]
     pub openai_api_key: Option<String>,
+}
+
+/// Per-meeting notes row. `notes_json` holds structured app data such as the
+/// summary context and speaker name mapping; `notes_markdown` is unused for now.
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct MeetingNote {
+    pub meeting_id: String,
+    pub notes_markdown: Option<String>,
+    pub notes_json: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
