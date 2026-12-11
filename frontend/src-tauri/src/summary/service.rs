@@ -65,6 +65,7 @@ const DRAFT_CACHE_FIELD: &str = "english_cache";
 struct SummaryCacheSource {
     transcript_fingerprint: String,
     custom_prompt_fingerprint: String,
+    reference_context_fingerprint: String,
     template_id: String,
     template_fingerprint: String,
     token_threshold: usize,
@@ -100,6 +101,7 @@ fn stable_text_fingerprint(text: &str) -> String {
 fn build_summary_cache_source(
     text: &str,
     custom_prompt: &str,
+    reference_context: &str,
     template_id: &str,
     template_fingerprint: &str,
     token_threshold: usize,
@@ -114,6 +116,7 @@ fn build_summary_cache_source(
     SummaryCacheSource {
         transcript_fingerprint: stable_text_fingerprint(text),
         custom_prompt_fingerprint: stable_text_fingerprint(custom_prompt),
+        reference_context_fingerprint: stable_text_fingerprint(reference_context),
         template_id: template_id.to_string(),
         template_fingerprint: template_fingerprint.to_string(),
         token_threshold,
@@ -342,6 +345,7 @@ impl SummaryService {
         model_provider: String,
         model_name: String,
         custom_prompt: String,
+        reference_context: String,
         template_id: String,
         summary_language: Option<String>,
     ) {
@@ -508,6 +512,7 @@ impl SummaryService {
         let cache_source = build_summary_cache_source(
             &text,
             &custom_prompt,
+            &reference_context,
             &template_id,
             &template_fingerprint,
             token_threshold,
@@ -555,6 +560,7 @@ impl SummaryService {
             &final_api_key,
             &text,
             &custom_prompt,
+            &reference_context,
             &template_id,
             &template,
             token_threshold,
@@ -793,6 +799,7 @@ mod tests {
         build_summary_cache_source(
             "transcript body",
             "custom prompt",
+            "",
             "standard_meeting",
             &template_fingerprint,
             3700,
@@ -898,6 +905,7 @@ mod tests {
             build_summary_cache_source(
                 "changed transcript",
                 "custom prompt",
+            "",
                 "standard_meeting",
                 &template_fingerprint,
                 3700,
@@ -912,6 +920,7 @@ mod tests {
             build_summary_cache_source(
                 "transcript body",
                 "changed prompt",
+            "",
                 "standard_meeting",
                 &template_fingerprint,
                 3700,
@@ -926,6 +935,7 @@ mod tests {
             build_summary_cache_source(
                 "transcript body",
                 "custom prompt",
+            "",
                 "daily_standup",
                 &template_fingerprint,
                 3700,
@@ -940,6 +950,7 @@ mod tests {
             build_summary_cache_source(
                 "transcript body",
                 "custom prompt",
+            "",
                 "standard_meeting",
                 &template_fingerprint,
                 3700,
@@ -954,6 +965,7 @@ mod tests {
             build_summary_cache_source(
                 "transcript body",
                 "custom prompt",
+            "",
                 "standard_meeting",
                 &template_fingerprint,
                 3700,
@@ -968,6 +980,7 @@ mod tests {
             build_summary_cache_source(
                 "transcript body",
                 "custom prompt",
+            "",
                 "standard_meeting",
                 &template_fingerprint,
                 3700,
@@ -982,6 +995,7 @@ mod tests {
             build_summary_cache_source(
                 "transcript body",
                 "custom prompt",
+            "",
                 "standard_meeting",
                 &template_fingerprint,
                 3700,

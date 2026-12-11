@@ -41,6 +41,7 @@ pub mod audio;
 pub mod config;
 pub mod console_utils;
 pub mod database;
+pub mod reference_files;
 pub mod diarization;
 pub mod doodle;
 pub mod notifications;
@@ -854,6 +855,8 @@ pub fn run() {
             diarization::commands::api_save_meeting_notes,
             diarization::commands::diarization_model_status,
             diarization::commands::diarization_download_model,
+            reference_files::commands::select_reference_files,
+            reference_files::commands::read_reference_files,
             api::api_save_meeting_title,
             api::api_save_transcript,
             api::open_meeting_folder,

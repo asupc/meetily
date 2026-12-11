@@ -39,11 +39,10 @@ interface SummaryPanelProps {
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
-  onGenerateSummary: (customPrompt: string) => Promise<void>;
+  onGenerateSummary: () => Promise<void>;
   /** Opens the summary context dialog; generation happens after confirmation. */
   onRequestGenerate?: () => void;
   onStopGeneration: () => void;
-  customPrompt: string;
   onSaveSummary: (summary: MeetingSummary) => Promise<void>;
   onSummaryChange: (summary: Summary) => void;
   onDirtyChange: (isDirty: boolean) => void;
@@ -74,7 +73,6 @@ export function SummaryPanel({
   onGenerateSummary,
   onRequestGenerate,
   onStopGeneration,
-  customPrompt,
   onSaveSummary,
   onSummaryChange,
   onDirtyChange,
@@ -256,7 +254,6 @@ export function SummaryPanel({
               onGenerateSummary={onGenerateSummary}
               onRequestGenerate={onRequestGenerate}
               onStopGeneration={onStopGeneration}
-              customPrompt={customPrompt}
               summaryStatus={summaryStatus}
               availableTemplates={availableTemplates}
               selectedTemplate={selectedTemplate}
@@ -291,7 +288,7 @@ export function SummaryPanel({
         </div>
       ) : !hasSummary ? (
         <EmptyStateSummary
-          onGenerate={onRequestGenerate ?? (() => onGenerateSummary(customPrompt))}
+          onGenerate={onRequestGenerate ?? (() => onGenerateSummary())}
           hasModel={modelConfig.provider !== null && modelConfig.model !== null}
           isGenerating={isSummaryLoading}
           error={summaryError}

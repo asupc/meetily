@@ -17,7 +17,7 @@ import {
   readCachedDetectedSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
-import { applyGlossary, readMeetingNotes } from '@/lib/meeting-notes';
+import { readMeetingNotes } from '@/lib/meeting-notes';
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -78,6 +78,8 @@ interface UseSummaryGenerationProps {
   updateMeetingTitle: (title: string) => void;
   setAiSummary: (summary: MeetingSummary | null) => void;
   onOpenModelSettings?: () => void;
+  /** Re-reads reference files by path; used on regeneration so edits are picked up. */
+  readReferences?: (paths: string[]) => Promise<string>;
 }
 
 export function useSummaryGeneration({
@@ -91,6 +93,7 @@ export function useSummaryGeneration({
   updateMeetingTitle,
   setAiSummary,
   onOpenModelSettings,
+  readReferences,
 }: UseSummaryGenerationProps) {
   const restored = initialSummary?.meeting_id === meeting.id ? initialSummary : null;
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
@@ -106,6 +109,7 @@ export function useSummaryGeneration({
   const activeProcessIdRef = useRef<string | null>(null);
   // Last user-provided context, so regeneration keeps it.
   const regenerationContextRef = useRef('');
+  const regenerationReferencePathsRef = useRef<string[]>([]);
   const { startSummaryPolling, stopSummaryPolling } = useSidebar();
 
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
@@ -275,11 +279,13 @@ export function useSummaryGeneration({
     transcriptText,
     transcriptTexts,
     customPrompt = '',
+    referenceContext = '',
     isRegeneration = false,
   }: {
     transcriptText: string;
     transcriptTexts?: string[];
     customPrompt?: string;
+    referenceContext?: string;
     isRegeneration?: boolean;
   }) => {
     const generationId = ++generationIdRef.current;
@@ -314,6 +320,7 @@ export function useSummaryGeneration({
         chunkSize: 40000,
         overlap: 1000,
         customPrompt,
+        referenceContext,
         templateId: selectedTemplate,
         summaryLanguage,
       });
@@ -376,25 +383,19 @@ export function useSummaryGeneration({
     }
   }, []);
 
-  const loadSummaryLabels = useCallback(async () => {
+  const loadSpeakerNames = useCallback(async () => {
     try {
       const notes = await readMeetingNotes(meeting.id);
-      const speakerNames = notes.speaker_names ?? {};
-      const glossary =
-        typeof notes.summary_context?.glossary === 'string'
-          ? notes.summary_context.glossary
-          : '';
-      return { speakerNames, glossary };
+      return notes.speaker_names ?? {};
     } catch (error) {
-      console.warn('Failed to load speaker names/glossary for summary:', error);
-      return { speakerNames: {} as Record<string, string>, glossary: '' };
+      console.warn('Failed to load speaker names for summary:', error);
+      return {} as Record<string, string>;
     }
   }, [meeting.id]);
 
   const buildSummaryTranscriptPayload = useCallback((
     allTranscripts: Transcript[],
-    speakerNames: Record<string, string> = {},
-    glossary: string = ''
+    speakerNames: Record<string, string> = {}
   ) => {
     const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
       if (seconds === undefined) {
@@ -407,15 +408,14 @@ export function useSummaryGeneration({
       if (!speaker) return '';
       return `${speakerNames[speaker] ?? `说话人 ${speaker}`}: `;
     };
-    const corrected = (text: string) => (glossary ? applyGlossary(text, glossary) : text);
 
     return {
       transcriptText: allTranscripts
         .map((transcript) =>
-          `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${speakerLabel(transcript.speaker)}${corrected(transcript.text)}`
+          `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${speakerLabel(transcript.speaker)}${transcript.text}`
         )
         .join('\n'),
-      transcriptTexts: allTranscripts.map((transcript) => corrected(transcript.text)),
+      transcriptTexts: allTranscripts.map((transcript) => transcript.text),
     };
   }, []);
 
@@ -425,7 +425,11 @@ export function useSummaryGeneration({
     toast.error(message);
   }, []);
 
-  const handleGenerateSummary = useCallback(async (customPrompt: string = '') => {
+  const handleGenerateSummary = useCallback(async (
+    contextPrompt: string = '',
+    referenceContext: string = '',
+    referencePaths: string[] = []
+  ) => {
     if (isModelConfigLoading) {
       toast.info('正在加载模型配置，请稍候…');
       return;
@@ -468,12 +472,14 @@ export function useSummaryGeneration({
       return;
     }
 
-    const { speakerNames, glossary } = await loadSummaryLabels();
+    const speakerNames = await loadSpeakerNames();
 
-    regenerationContextRef.current = customPrompt;
+    regenerationContextRef.current = contextPrompt;
+    regenerationReferencePathsRef.current = referencePaths;
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts, speakerNames, glossary),
-      customPrompt,
+      ...buildSummaryTranscriptPayload(allTranscripts, speakerNames),
+      customPrompt: contextPrompt,
+      referenceContext,
     });
   }, [
     buildSummaryTranscriptPayload,
@@ -496,14 +502,26 @@ export function useSummaryGeneration({
       return;
     }
 
-    const { speakerNames, glossary } = await loadSummaryLabels();
+    const speakerNames = await loadSpeakerNames();
+
+    // Re-read reference files so edits since the last generation are picked up.
+    let referenceContext = '';
+    const paths = regenerationReferencePathsRef.current;
+    if (readReferences && paths.length > 0) {
+      try {
+        referenceContext = await readReferences(paths);
+      } catch (error) {
+        console.warn('Failed to re-read reference files for regeneration:', error);
+      }
+    }
 
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts, speakerNames, glossary),
+      ...buildSummaryTranscriptPayload(allTranscripts, speakerNames),
       customPrompt: regenerationContextRef.current,
+      referenceContext,
       isRegeneration: true
     });
-  }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
+  }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary, readReferences]);
 
   // Public API: Stop ongoing summary generation
   const handleStopGeneration = useCallback(async () => {

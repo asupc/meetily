@@ -23,8 +23,10 @@ import {
   composeSummaryContextPrompt,
   EMPTY_SUMMARY_CONTEXT,
   listMeetingSpeakers,
+  readReferenceFiles,
   readSpeakerNames,
   readSummaryContext,
+  type ReferenceFileText,
   type SummaryContext,
 } from '@/lib/meeting-notes';
 import { SpeakerManagerDialog } from '@/components/MeetingDetails/SpeakerManagerDialog';
@@ -68,7 +70,6 @@ export default function PageContent({
   });
 
   // State
-  const [customPrompt, setCustomPrompt] = useState<string>('');
   const isRecording = false;
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
   const [showTranscriptPane, setShowTranscriptPane] = useState<boolean>(true);
@@ -144,15 +145,23 @@ export default function PageContent({
 
   // Summary context (topics / participants / background / references)
   const [summaryContext, setSummaryContext] = useState<SummaryContext>(EMPTY_SUMMARY_CONTEXT);
+  const [summaryContextLoaded, setSummaryContextLoaded] = useState(false);
   const [contextDialogOpen, setContextDialogOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setSummaryContextLoaded(false);
     readSummaryContext(meeting.id)
       .then((context) => {
-        if (!cancelled) setSummaryContext(context);
+        if (cancelled) return;
+        setSummaryContext(context);
       })
-      .catch((error) => console.warn('Failed to load summary context:', error));
+      .catch((error) => console.warn('Failed to load summary context:', error))
+      .finally(() => {
+        // Gate auto-generation on the saved context so reference files and
+        // topics are not silently dropped when loading is slower than the check.
+        if (!cancelled) setSummaryContextLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -218,9 +227,17 @@ export default function PageContent({
     updateMeetingTitle: meetingData.updateMeetingTitle,
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
+    readReferences: async (paths: string[]) => {
+      const texts = await readReferenceFiles(paths);
+      return texts
+        .filter((file) => !file.error && file.text.trim())
+        .map((file) => `### ${file.name}\n${file.text.trim()}`)
+        .join('\n\n');
+    },
   });
 
-  // Generate a summary using the dialog-provided context plus speaker roster.
+  // Generate a summary using the dialog-provided context plus speaker roster
+  // and the contents of any attached reference files.
   const handleGenerateWithContext = useCallback(
     async (context: SummaryContext) => {
       setSummaryContext(context);
@@ -230,8 +247,34 @@ export default function PageContent({
       } catch (error) {
         console.warn('Failed to load speaker roster for summary context:', error);
       }
+
+      let referenceTexts: ReferenceFileText[] = [];
+      if (context.referenceFiles.length > 0) {
+        try {
+          referenceTexts = await readReferenceFiles(
+            context.referenceFiles.map((file) => file.path)
+          );
+          const failed = referenceTexts.filter((file) => file.error);
+          if (failed.length > 0) {
+            toast.warning(`部分参考文件未能读取：${failed.map((file) => file.name).join('、')}`);
+          }
+        } catch (error) {
+          console.error('Failed to read reference files:', error);
+          toast.warning('读取参考文件失败，将仅使用其它上下文生成');
+        }
+      }
+
+      // Reference text goes into the prompt and also to the backend so the
+      // chunk pass (long local transcripts) can correct terminology too.
+      const referenceContext = referenceTexts
+        .filter((file) => !file.error && file.text.trim())
+        .map((file) => `### ${file.name}\n${file.text.trim()}`)
+        .join('\n\n');
+
       await summaryGeneration.handleGenerateSummary(
-        composeSummaryContextPrompt(context, roster)
+        composeSummaryContextPrompt(context, roster, referenceTexts),
+        referenceContext,
+        context.referenceFiles.map((file) => file.path)
       );
     },
     [meeting.id, summaryGeneration]
@@ -264,6 +307,7 @@ export default function PageContent({
   useEffect(() => {
     if (
       !shouldAutoGenerate
+      || !summaryContextLoaded
       || summaryGeneration.summaryStatus !== 'idle'
       || isModelConfigLoading
       || meetingData.transcripts.length === 0
@@ -276,9 +320,7 @@ export default function PageContent({
     console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
     onAutoGenerateComplete?.();
     // Auto-generation reuses the saved meeting context; it never prompts.
-    void summaryGeneration.handleGenerateSummary(
-      composeSummaryContextPrompt(summaryContext)
-    );
+    void handleGenerateWithContext(summaryContext);
   }, [
     shouldAutoGenerate,
     meeting.id,
@@ -286,7 +328,9 @@ export default function PageContent({
     isModelConfigLoading,
     modelConfig.provider,
     modelConfig.model,
-    summaryGeneration.handleGenerateSummary,
+    summaryContext,
+    summaryContextLoaded,
+    handleGenerateWithContext,
     summaryGeneration.summaryStatus,
     onAutoGenerateComplete,
   ]);
@@ -352,8 +396,6 @@ export default function PageContent({
           transcript={
             <TranscriptPanel
               transcripts={meetingData.transcripts}
-              customPrompt={customPrompt}
-              onPromptChange={setCustomPrompt}
               onCopyTranscript={copyOperations.handleCopyTranscript}
               onOpenMeetingFolder={meetingOperations.handleOpenMeetingFolder}
               isRecording={isRecording}
@@ -391,7 +433,6 @@ export default function PageContent({
               onGenerateSummary={summaryGeneration.handleGenerateSummary}
               onRequestGenerate={() => setContextDialogOpen(true)}
               onStopGeneration={summaryGeneration.handleStopGeneration}
-              customPrompt={customPrompt}
               onSaveSummary={meetingData.handleSaveSummary}
               onSummaryChange={meetingData.handleSummaryChange}
               onDirtyChange={meetingData.setIsSummaryDirty}

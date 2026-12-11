@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, FilePlus2, X } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +19,7 @@ import {
   hasSummaryContext,
   normaliseSummaryContext,
   saveSummaryContext,
+  selectReferenceFiles,
   type SummaryContext,
 } from '@/lib/meeting-notes';
 
@@ -46,8 +48,35 @@ export function SummaryContextDialog({
     if (open) setContext(normaliseSummaryContext(initialContext));
   }, [open, initialContext]);
 
-  const update = (key: keyof SummaryContext, value: string) =>
+  const update = (key: 'topics' | 'participants' | 'background' | 'references', value: string) =>
     setContext((prev) => ({ ...prev, [key]: value }));
+
+  const [pickingFiles, setPickingFiles] = useState(false);
+
+  const addReferenceFiles = async () => {
+    setPickingFiles(true);
+    try {
+      const picked = await selectReferenceFiles();
+      if (picked.length === 0) return;
+      setContext((prev) => {
+        const existing = new Set(prev.referenceFiles.map((file) => file.path));
+        const additions = picked.filter((file) => !existing.has(file.path));
+        return { ...prev, referenceFiles: [...prev.referenceFiles, ...additions] };
+      });
+    } catch (error) {
+      console.error('Failed to select reference files:', error);
+      toast.error('选择参考文件失败');
+    } finally {
+      setPickingFiles(false);
+    }
+  };
+
+  const removeReferenceFile = (path: string) => {
+    setContext((prev) => ({
+      ...prev,
+      referenceFiles: prev.referenceFiles.filter((file) => file.path !== path),
+    }));
+  };
 
   const submit = async () => {
     setSaving(true);
@@ -66,7 +95,7 @@ export function SummaryContextDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="w-4 h-4" />
@@ -77,7 +106,7 @@ export function SummaryContextDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="space-y-4 overflow-y-auto custom-scrollbar pr-1">
           <div className="space-y-1.5">
             <Label htmlFor="summary-topics">关键主题</Label>
             <Textarea
@@ -112,28 +141,57 @@ export function SummaryContextDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="summary-references">参考材料</Label>
+            <Label htmlFor="summary-references">参考材料说明</Label>
             <Textarea
               id="summary-references"
               rows={2}
-              placeholder="相关文档、上次纪要、链接等（可选）"
+              placeholder="补充说明，例如：以 PRD v2.3 为准（可选）"
               value={context.references}
               onChange={(event) => update('references', event.target.value)}
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="summary-glossary">术语纠正</Label>
-            <Textarea
-              id="summary-glossary"
-              rows={2}
-              placeholder={'每行一条，格式：错词 => 正确词\n例如：WrapperMap => WaferMap'}
-              value={context.glossary}
-              onChange={(event) => update('glossary', event.target.value)}
-            />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label>参考文件</Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => void addReferenceFiles()}
+                disabled={pickingFiles || busy}
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+                添加文件
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
-              语音识别可能把专业词听错，生成摘要前会按此表自动纠正。
+              支持 TXT/MD/CSV、DOCX、XLSX、PDF，生成时读取文件最新内容用于纠正识别错误。
+              文件内容会随摘要请求发送给当前选择的模型服务商（若使用云端模型，内容将离开本机）。
             </p>
+            {context.referenceFiles.length > 0 && (
+              <ul className="space-y-1.5">
+                {context.referenceFiles.map((file) => (
+                  <li
+                    key={file.path}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-sm"
+                  >
+                    <span className="truncate" title={file.path}>
+                      {file.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground shrink-0"
+                      onClick={() => removeReferenceFile(file.path)}
+                      aria-label={`移除 ${file.name}`}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <label className="flex items-center gap-2 text-sm text-muted-foreground">

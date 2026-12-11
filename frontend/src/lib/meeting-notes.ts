@@ -1,18 +1,29 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { SpeakerInfo } from '@/types';
 
+/** A reference document the user attached by path (content is read at generation time). */
+export interface ReferenceFileRef {
+  path: string;
+  name: string;
+}
+
+/** Extracted text for one reference file, as returned by the backend. */
+export interface ReferenceFileText {
+  path: string;
+  name: string;
+  text: string;
+  chars: number;
+  truncated: boolean;
+  error: string | null;
+}
+
 /** Structured context the user fills in before generating a summary. */
 export interface SummaryContext {
   topics: string;
   participants: string;
   background: string;
   references: string;
-  /**
-   * Term corrections, one per line, as `wrong => right` (or `wrong=right`).
-   * Applied deterministically to the transcript before summarization and also
-   * passed to the model so it keeps the corrected spelling.
-   */
-  glossary: string;
+  referenceFiles: ReferenceFileRef[];
 }
 
 export const EMPTY_SUMMARY_CONTEXT: SummaryContext = {
@@ -20,77 +31,64 @@ export const EMPTY_SUMMARY_CONTEXT: SummaryContext = {
   participants: '',
   background: '',
   references: '',
-  glossary: '',
+  referenceFiles: [],
 };
-
-export interface GlossaryEntry {
-  wrong: string;
-  right: string;
-}
-
-/**
- * Parses a glossary block. Accepts `wrong => right`, `wrong = right`, or
- * tab-separated pairs; lines without a separator or with an empty side are
- * ignored.
- */
-export function parseGlossary(glossary: string): GlossaryEntry[] {
-  return glossary
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const match = line.match(/^(.*?)\s*(?:=>|=|\t)\s*(.*)$/);
-      if (!match) return null;
-      const wrong = match[1].trim();
-      const right = match[2].trim();
-      if (!wrong || !right || wrong === right) return null;
-      return { wrong, right };
-    })
-    .filter((entry): entry is GlossaryEntry => entry !== null)
-    // Replace longer terms first so `WaferMapBin` is handled before `WaferMap`.
-    .sort((a, b) => b.wrong.length - a.wrong.length);
-}
-
-/** Applies the glossary to a transcript using literal, case-sensitive replacement. */
-export function applyGlossary(text: string, glossary: string): string {
-  const entries = parseGlossary(glossary);
-  if (entries.length === 0) return text;
-  return entries.reduce(
-    (result, entry) => result.split(entry.wrong).join(entry.right),
-    text
-  );
-}
 
 interface MeetingNotes {
   summary_context?: Partial<SummaryContext> | null;
   speaker_names?: Record<string, string> | null;
 }
 
+function normaliseReferenceFiles(raw: unknown): ReferenceFileRef[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const value = item as Record<string, unknown>;
+      const path = typeof value.path === 'string' ? value.path : '';
+      const name = typeof value.name === 'string' ? value.name : '';
+      if (!path) return null;
+      return { path, name: name || path };
+    })
+    .filter((entry): entry is ReferenceFileRef => entry !== null);
+}
+
 export function normaliseSummaryContext(raw: unknown): SummaryContext {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_SUMMARY_CONTEXT };
   const value = raw as Record<string, unknown>;
-  const read = (key: keyof SummaryContext): string =>
+  const read = (key: 'topics' | 'participants' | 'background' | 'references'): string =>
     typeof value[key] === 'string' ? (value[key] as string) : '';
   return {
     topics: read('topics'),
     participants: read('participants'),
     background: read('background'),
     references: read('references'),
-    glossary: read('glossary'),
+    referenceFiles: normaliseReferenceFiles(value.reference_files),
   };
 }
 
 export function hasSummaryContext(context: SummaryContext): boolean {
-  return Object.values(context).some((value) => value.trim().length > 0);
+  return (
+    context.topics.trim().length > 0
+    || context.participants.trim().length > 0
+    || context.background.trim().length > 0
+    || context.references.trim().length > 0
+    || context.referenceFiles.length > 0
+  );
 }
 
 /**
- * Turns the dialog fields into the `custom_prompt` string the backend injects
- * as `<user_context>`. Empty fields are omitted; an all-empty context yields ''.
+ * Turns the dialog fields and extracted reference texts into the
+ * `custom_prompt` string the backend injects as `<user_context>`.
+ *
+ * Empty fields are omitted; an all-empty context yields ''. Reference file
+ * contents are listed under `## 参考材料` and the model is instructed to use
+ * them to correct speech-recognition errors.
  */
 export function composeSummaryContextPrompt(
   context: SummaryContext,
-  speakers: SpeakerInfo[] = []
+  speakers: SpeakerInfo[] = [],
+  referenceTexts: ReferenceFileText[] = []
 ): string {
   const sections: string[] = [];
 
@@ -102,13 +100,18 @@ export function composeSummaryContextPrompt(
   push('会议背景与重点要求', context.background);
   push('关键主题', context.topics);
   push('参会人/讨论人员', context.participants);
-  push('参考材料', context.references);
+  push('参考材料说明', context.references);
 
-  const glossary = parseGlossary(context.glossary);
-  if (glossary.length > 0) {
-    const lines = glossary.map((entry) => `- 「${entry.wrong}」应为「${entry.right}」`);
+  const usableTexts = referenceTexts.filter(
+    (file) => !file.error && file.text.trim().length > 0
+  );
+  if (usableTexts.length > 0) {
+    const files = usableTexts
+      .map((file) => `### ${file.name}\n${file.text.trim()}`)
+      .join('\n\n');
+    sections.push(`## 参考材料\n${files}`);
     sections.push(
-      `## 术语纠正\n转录可能有语音识别错误，请在摘要中统一使用正确术语：\n${lines.join('\n')}`
+      '请根据以上参考材料纠正语音识别造成的错词，并在摘要中统一使用参考材料里的正确术语。'
     );
   }
 
@@ -122,6 +125,17 @@ export function composeSummaryContextPrompt(
   }
 
   return sections.join('\n\n');
+}
+
+/** Opens a multi-select dialog and returns the chosen files. */
+export async function selectReferenceFiles(): Promise<ReferenceFileRef[]> {
+  return invoke<ReferenceFileRef[]>('select_reference_files');
+}
+
+/** Reads and extracts text from previously selected files. */
+export async function readReferenceFiles(paths: string[]): Promise<ReferenceFileText[]> {
+  if (paths.length === 0) return [];
+  return invoke<ReferenceFileText[]>('read_reference_files', { paths });
 }
 
 export async function readMeetingNotes(meetingId: string): Promise<MeetingNotes> {
@@ -140,7 +154,18 @@ export async function saveSummaryContext(
 ): Promise<void> {
   await invoke('api_save_meeting_notes', {
     meetingId,
-    patch: { summary_context: context },
+    patch: {
+      summary_context: {
+        topics: context.topics,
+        participants: context.participants,
+        background: context.background,
+        references: context.references,
+        reference_files: context.referenceFiles.map((file) => ({
+          path: file.path,
+          name: file.name,
+        })),
+      },
+    },
   });
 }
 

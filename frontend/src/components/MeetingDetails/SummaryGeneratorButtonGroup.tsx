@@ -24,11 +24,10 @@ interface SummaryGeneratorButtonGroupProps {
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
-  onGenerateSummary: (customPrompt: string) => Promise<void>;
+  onGenerateSummary: () => Promise<void>;
   /** Opens the summary context dialog instead of generating immediately. */
   onRequestGenerate?: () => void;
   onStopGeneration: () => void;
-  customPrompt: string;
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   availableTemplates: Array<{ id: string, name: string, description: string }>;
   selectedTemplate: string;
@@ -46,7 +45,6 @@ export function SummaryGeneratorButtonGroup({
   onGenerateSummary,
   onRequestGenerate,
   onStopGeneration,
-  customPrompt,
   summaryStatus,
   availableTemplates,
   selectedTemplate,
@@ -107,7 +105,7 @@ export function SummaryGeneratorButtonGroup({
             if (onRequestGenerate) {
               onRequestGenerate();
             } else {
-              void onGenerateSummary(customPrompt);
+              void onGenerateSummary();
             }
           }}
           disabled={isModelConfigLoading}

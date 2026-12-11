@@ -170,9 +170,30 @@ fn translation_system_prompt(target_language: &str) -> String {
     )
 }
 
-fn build_chunk_summary_user_prompt(chunk: &str) -> String {
+/// Character budget for the reference digest injected into each chunk.
+const CHUNK_REFERENCE_CHARS: usize = 4_000;
+
+/// Trims reference context to a size that fits alongside a small local model's
+/// chunk. Keeps the leading portion, which usually holds the terminology list.
+fn chunk_reference_digest(reference_context: &str) -> String {
+    let trimmed = reference_context.trim();
+    if trimmed.chars().count() <= CHUNK_REFERENCE_CHARS {
+        return trimmed.to_string();
+    }
+    let cut: String = trimmed.chars().take(CHUNK_REFERENCE_CHARS).collect();
+    format!("{cut}\n（参考材料已截断）")
+}
+
+fn build_chunk_summary_user_prompt(chunk: &str, reference_context: &str) -> String {
+    let reference_block = if reference_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n下面是会议相关的参考材料。请据此纠正语音识别造成的错词、统一专业术语，再进行摘要：\n\n<reference_context>\n{reference_context}\n</reference_context>"
+        )
+    };
     format!(
-        "{CHINESE_BASE_SUMMARY_INSTRUCTION}\n\n请对下面的转录片段给出一份简明但完整的摘要，覆盖所有要点、决议、行动项和提到的人物。不要输出推理过程、自我纠正或元评论，只输出摘要内容。\n\n<transcript_chunk>\n{chunk}\n</transcript_chunk>"
+        "{CHINESE_BASE_SUMMARY_INSTRUCTION}\n\n请对下面的转录片段给出一份简明但完整的摘要，覆盖所有要点、决议、行动项和提到的人物。不要输出推理过程、自我纠正或元评论，只输出摘要内容。{reference_block}\n\n<transcript_chunk>\n{chunk}\n</transcript_chunk>"
     )
 }
 
@@ -323,6 +344,7 @@ pub(crate) async fn generate_meeting_summary(
     api_key: &str,
     text: &str,
     custom_prompt: &str,
+    reference_context: &str,
     template_id: &str,
     template: &Template,
     token_threshold: usize,
@@ -354,14 +376,22 @@ pub(crate) async fn generate_meeting_summary(
             if (provider == &LLMProvider::Ollama || provider == &LLMProvider::BuiltInAI)
                 && total_tokens >= token_threshold
             {
-                let chunks = chunk_text(text, token_threshold - 300, 100);
+                // Each chunk carries a bounded digest of the reference material so
+                // terminology can be corrected during extraction, without blowing
+                // the small local-model context window. The final pass still gets
+                // the full reference context via `custom_prompt`.
+                let reference_digest = chunk_reference_digest(reference_context);
+                let reference_tokens = rough_token_count(&reference_digest);
+                let overhead = 300 + reference_tokens;
+                let chunk_size = token_threshold.saturating_sub(overhead).max(512);
+                let chunks = chunk_text(text, chunk_size, 100);
                 let num_chunks = chunks.len();
                 let mut chunk_summaries = Vec::with_capacity(num_chunks);
                 for (index, chunk) in chunks.iter().enumerate() {
                     if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
                         return Err("Summary generation was cancelled".to_string());
                     }
-                    let prompt = build_chunk_summary_user_prompt(chunk);
+                    let prompt = build_chunk_summary_user_prompt(chunk, &reference_digest);
                     for attempt in 1..=MAX_CHUNK_ATTEMPTS {
                         let result = match generate_summary(
                             client, provider, model_name, api_key, "You are an expert meeting summarizer.",
@@ -580,10 +610,37 @@ mod tests {
 
     #[test]
     fn chunk_summary_prompt_forces_chinese_base_output() {
-        let prompt = build_chunk_summary_user_prompt("会議の内容");
+        let prompt = build_chunk_summary_user_prompt("会議の内容", "");
 
         assert!(prompt.contains(CHINESE_BASE_SUMMARY_INSTRUCTION));
         assert!(prompt.contains("<transcript_chunk>"));
+    }
+
+    #[test]
+    fn chunk_summary_prompt_includes_reference_context_when_present() {
+        let prompt = build_chunk_summary_user_prompt("转录内容", "### PRD\n产品名 WaferMap");
+        assert!(prompt.contains("<reference_context>"));
+        assert!(prompt.contains("产品名 WaferMap"));
+        assert!(prompt.contains("纠正"));
+    }
+
+    #[test]
+    fn chunk_summary_prompt_omits_empty_reference_context() {
+        let prompt = build_chunk_summary_user_prompt("转录内容", "   ");
+        assert!(!prompt.contains("<reference_context>"));
+    }
+
+    #[test]
+    fn chunk_reference_digest_bounds_long_context() {
+        let long = "术语".repeat(CHUNK_REFERENCE_CHARS);
+        let digest = chunk_reference_digest(&long);
+        assert!(digest.chars().count() <= CHUNK_REFERENCE_CHARS + 20);
+        assert!(digest.contains("参考材料已截断"));
+    }
+
+    #[test]
+    fn chunk_reference_digest_keeps_short_context() {
+        assert_eq!(chunk_reference_digest("  WaferMap  "), "WaferMap");
     }
 
     #[test]
@@ -612,7 +669,7 @@ chunk two");
 
     #[test]
     fn chunk_prompt_forbids_reasoning_output() {
-        let prompt = build_chunk_summary_user_prompt("x");
+        let prompt = build_chunk_summary_user_prompt("x", "");
         assert!(prompt.contains("推理") || prompt.contains("元评论") || prompt.contains("自我纠正"));
     }
 
