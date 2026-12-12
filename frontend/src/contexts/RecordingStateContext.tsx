@@ -3,7 +3,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
+import { announceRecordingTime } from '@/lib/recording-announcement';
 import { resolveDeviceLabel } from '@/lib/audioDevices';
 
 /**
@@ -142,11 +143,14 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
   useEffect(() => {
     console.log('[RecordingStateContext] Setting up event listeners');
     const unsubscribers: (() => void)[] = [];
+    let disposed = false;
 
     const setupListeners = async () => {
       try {
         // Recording started
         const unlistenStarted = await recordingService.onRecordingStarted((payload) => {
+          if (disposed) return;
+          announceRecordingTime('开始');
           console.log('[RecordingStateContext] Recording started event', payload);
           setState(prev => ({
             ...prev,
@@ -170,13 +174,19 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         unsubscribers.push(unlistenStarting);
 
         const unlistenShutdown = await listen<{ stage: string }>('recording-shutdown-progress', ({ payload }) => {
-          if (payload.stage !== 'stopping_audio') return;
+          if (disposed || payload.stage !== 'stopping_audio') return;
           setState(prev => (prev.status === RecordingStatus.RECORDING ||
             (prev.status === RecordingStatus.IDLE && prev.isRecording))
             ? { ...prev, status: RecordingStatus.STOPPING, statusMessage: '正在停止录音…' }
             : prev);
         });
         unsubscribers.push(unlistenShutdown);
+        const unlistenAnnouncement = await listen<string>('announce-recording-end', async ({ payload }) => {
+          if (disposed || !/^announcement-done-[0-9a-f-]{36}$/.test(payload)) return;
+          await announceRecordingTime('结束');
+          await emit(payload);
+        });
+        unsubscribers.push(unlistenAnnouncement);
 
         // Recording stopped
         const unlistenStopped = await recordingService.onRecordingStopped((payload) => {
@@ -240,6 +250,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
     return () => {
       console.log('[RecordingStateContext] Cleaning up event listeners');
+      disposed = true;
       unsubscribers.forEach(unsub => unsub());
       stopPolling();
     };

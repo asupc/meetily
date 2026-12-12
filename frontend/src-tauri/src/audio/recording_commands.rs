@@ -961,11 +961,7 @@ async fn stop_recording_for_session<R: Runtime>(
             }
         }
         match admission {
-            Ok((manager, guard)) => {
-                #[cfg(target_os = "linux")]
-                manager.request_capture_finish();
-                (Some(manager), guard)
-            },
+            Ok((manager, guard)) => (Some(manager), guard),
             Err(outcome) => return Ok(outcome),
         }
     };
@@ -980,7 +976,24 @@ async fn stop_recording_for_session<R: Runtime>(
         }),
     );
 
+    // Keep capture live until the WebView finishes speaking. Device failures skip speech.
+    if expected_session.is_none() {
+        use tauri::Listener;
+        let reply = format!("announcement-done-{}", uuid::Uuid::new_v4());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let id = app.once(reply.clone(), move |_| { let _ = tx.send(()); });
+        let _listener = ShutdownListenerGuard { app: app.clone(), listener_id: Some(id) };
+        if app.emit("announce-recording-end", reply).is_ok() {
+            if let Ok(Ok(())) = tokio::time::timeout(tokio::time::Duration::from_secs(25), rx).await {
+                // Let the output device drain its last buffered samples.
+                tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
+            }
+        }
+    }
+
     let stop_result = if let Some(mut manager) = manager_for_cleanup {
+        #[cfg(target_os = "linux")]
+        manager.request_capture_finish();
         // Use FORCE FLUSH to immediately process all accumulated audio - eliminates 30s delay!
         info!("🚀 Using FORCE FLUSH to eliminate pipeline accumulation delays");
         let result = manager.stop_streams_and_force_flush().await;
