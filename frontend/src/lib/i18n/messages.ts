@@ -139,8 +139,6 @@ export const zhCN = {
   'meeting.audioPlayback': '会议录音',
   'meeting.audioLoading': '正在查找录音…',
   'meeting.audioUnavailable': '未找到可播放的录音文件。',
-  'meeting.audioNeedsPermission': '这段录音保存在自定义目录，需要确认后才能播放。',
-  'meeting.audioAllowPlayback': '允许播放此录音',
   'meeting.audioReadFailed': '无法读取录音，请检查录音文件是否可访问。',
   'meeting.audioPlaybackFailed': '无法播放录音。文件可能已移动、损坏，或格式不受支持。',
   'meeting.audioPlaybackSpeed': '播放速度',

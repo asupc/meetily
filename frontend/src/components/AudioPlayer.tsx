@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { t } from '@/lib/i18n';
 
 type MeetingAudio =
-  | { status: 'unavailable' | 'needs_permission' }
+  | { status: 'unavailable' }
   | { status: 'ready'; path: string };
 
 type PlayerState = Exclude<MeetingAudio['status'], 'ready'>
@@ -157,7 +157,6 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
   ref,
 ) {
   const [state, setState] = useState<PlayerState>('loading');
-  const [permissionAttempt, setPermissionAttempt] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<number>(() => loadSavedPlaybackRate());
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
 
@@ -293,7 +292,7 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
       try {
         const result = await invoke<MeetingAudio>('get_meeting_audio', {
           meetingId,
-          confirm: permissionAttempt > 0,
+          confirm: false,
         });
         if (!active) return;
         setState(result.status === 'ready' ? { src: convertFileSrc(result.path) } : result.status);
@@ -304,7 +303,7 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
 
     void load();
     return () => { active = false; };
-  }, [meetingId, permissionAttempt]);
+  }, [meetingId]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -455,19 +454,10 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
           {t(({
             loading: 'meeting.audioLoading',
             unavailable: 'meeting.audioUnavailable',
-            needs_permission: 'meeting.audioNeedsPermission',
             read_failed: 'meeting.audioReadFailed',
             playback_failed: 'meeting.audioPlaybackFailed',
           } as const)[state])}
         </span>
-      )}
-      {state === 'needs_permission' && (
-        <Button type="button" variant="outline" size="sm" onClick={() => {
-          setState('loading');
-          setPermissionAttempt((attempt) => attempt + 1);
-        }}>
-          {t('meeting.audioAllowPlayback')}
-        </Button>
       )}
       {rightSlot && (
         <div className="ml-auto flex items-center shrink-0">

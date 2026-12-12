@@ -121,19 +121,12 @@ test('读取录音失败时不显示播放器', async () => {
   expect(player.root.findByProps({ role: 'status' }).props.children).toContain('无法读取录音');
 });
 
-test('自定义目录需要确认，取消后可再次确认', async () => {
-  invoke.mockResolvedValueOnce({ status: 'needs_permission' });
-  const { player } = await render('a');
-  expect(player.root.findAllByType('audio')).toHaveLength(0);
-  expect(invoke).toHaveBeenLastCalledWith('get_meeting_audio', { meetingId: 'a', confirm: false }, undefined);
-  invoke.mockResolvedValueOnce({ status: 'needs_permission' });
-  await act(async () => player.root.findByType('button').props.onClick());
-  expect(invoke).toHaveBeenLastCalledWith('get_meeting_audio', { meetingId: 'a', confirm: true }, undefined);
-  expect(player.root.findByProps({ role: 'status' }).props.children).toContain('需要确认');
+test('自定义目录无需确认即可加载录音', async () => {
   invoke.mockResolvedValueOnce(ready('/custom/audio.mp4'));
-  await act(async () => player.root.findByType('button').props.onClick());
+  const { player } = await render('a');
+  expect(invoke).toHaveBeenLastCalledWith('get_meeting_audio', { meetingId: 'a', confirm: false }, undefined);
   expect(player.root.findAllByType('audio')).toHaveLength(1);
-  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(invoke).toHaveBeenCalledTimes(1);
 });
 
 test('切换会议停止上一段录音，不采用迟到的音源', async () => {

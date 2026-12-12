@@ -1,6 +1,4 @@
-use crate::audio::{
-    constants::AUDIO_EXTENSIONS, recording_preferences::get_default_recordings_folder,
-};
+use crate::audio::constants::AUDIO_EXTENSIONS;
 use crate::database::repositories::meeting::MeetingsRepository;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -10,13 +8,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use tauri::{Manager, Runtime, State, WebviewWindow};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum MeetingAudio {
     Unavailable,
-    NeedsPermission,
     Ready { path: String },
 }
 
@@ -103,20 +99,6 @@ pub(crate) fn find_meeting_audio(folder: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(canonical))
 }
 
-fn is_default_recording(path: &Path, root: &Path) -> bool {
-    if !root.is_absolute() || has_parent_component(root) {
-        return false;
-    }
-    let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
-        return false;
-    };
-    let (Ok(parent), Ok(root)) = (parent.canonicalize(), root.canonicalize()) else {
-        return false;
-    };
-    // 默认目录本身不能通过链接把自动授权范围指向其他位置。
-    root == parent.join(name) && path.parent().and_then(Path::parent) == Some(root.as_path())
-}
-
 #[tauri::command]
 pub async fn get_meeting_audio<R: Runtime>(
     window: WebviewWindow<R>,
@@ -124,6 +106,8 @@ pub async fn get_meeting_audio<R: Runtime>(
     meeting_id: String,
     confirm: bool,
 ) -> Result<MeetingAudio, String> {
+    // Retain the original command argument for existing callers.
+    let _ = confirm;
     let meeting = MeetingsRepository::get_meeting_metadata(state.db_manager.pool(), &meeting_id)
         .await
         .map_err(|_| "会议录音信息读取失败".to_string())?;
@@ -136,31 +120,6 @@ pub async fn get_meeting_audio<R: Runtime>(
         let Some(path) = find_meeting_audio(folder)? else {
             return Ok(MeetingAudio::Unavailable);
         };
-        if !is_default_recording(&path, &get_default_recordings_folder()) {
-            if !confirm {
-                return Ok(MeetingAudio::NeedsPermission);
-            }
-            let allowed = window
-                .dialog()
-                .message(format!(
-                    "是否允许 Meetily 播放以下录音？\n\n{}",
-                    path.display()
-                ))
-                .title("允许播放此录音")
-                .parent(&window)
-                .buttons(MessageDialogButtons::OkCancelCustom(
-                    "允许播放".into(),
-                    "取消".into(),
-                ))
-                .blocking_show();
-            if !allowed {
-                return Ok(MeetingAudio::NeedsPermission);
-            }
-            // 确认框打开期间文件可能已移动；不能改为授权另一个候选文件。
-            if find_meeting_audio(folder)?.as_ref() != Some(&path) {
-                return Ok(MeetingAudio::Unavailable);
-            }
-        }
         let source = path.to_str().ok_or_else(invalid_recording)?.to_owned();
         window.asset_protocol_scope().allow_file(&path)?;
         Ok(MeetingAudio::Ready { path: source })
@@ -233,37 +192,12 @@ mod tests {
         assert!(find_meeting_audio(Path::new("relative/meeting")).is_err());
     }
 
-    #[test]
-    fn automatic_playback_only_covers_direct_meetings_in_default_root() {
-        let root = tempdir().unwrap();
-        let default = root.path().join("meetily-recordings");
-        fs::create_dir(&default).unwrap();
-        let canonical = default.canonicalize().unwrap();
-        assert!(is_default_recording(
-            &canonical.join("meeting/audio.mp4"),
-            &default
-        ));
-        assert!(!is_default_recording(
-            &canonical.join("meeting/nested/audio.mp4"),
-            &default
-        ));
-        assert!(!is_default_recording(
-            &root.path().join("other/meeting/audio.mp4"),
-            &default
-        ));
-        assert!(!is_default_recording(
-            &canonical.join("meeting/audio.mp4"),
-            Path::new("meetily-recordings")
-        ));
-    }
-
     #[cfg(unix)]
     #[test]
-    fn rejects_symlinked_audio_and_redirected_default_root() {
+    fn rejects_symlinked_audio() {
         use std::os::unix::fs::symlink;
 
         let root = tempdir().unwrap();
-        let default = root.path().join("meetily-recordings");
         let other = root.path().join("other");
         let meeting = other.join("meeting");
         fs::create_dir_all(&meeting).unwrap();
@@ -271,10 +205,5 @@ mod tests {
         fs::write(&outside, b"outside").unwrap();
         symlink(outside, meeting.join("audio.mp4")).unwrap();
         assert!(find_meeting_audio(&meeting).is_err());
-        symlink(&other, &default).unwrap();
-        assert!(!is_default_recording(
-            &meeting.canonicalize().unwrap().join("audio.mp4"),
-            &default
-        ));
     }
 }
