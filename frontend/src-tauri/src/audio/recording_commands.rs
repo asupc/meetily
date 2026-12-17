@@ -11,6 +11,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri_plugin_store::StoreExt;
 use tokio::task::JoinHandle;
 
 use super::{
@@ -184,6 +185,21 @@ fn map_recording_start_error<R: Runtime>(
             TRANSCRIPTION_RUNTIME_START_ERROR_CODE.to_string()
         }
         RecordingStartError::Other(error) => format!("无法开始录音：{error}"),
+    }
+}
+
+async fn should_use_live_transcription<R: Runtime>(app: &AppHandle<R>, auto_save: bool) -> bool {
+    // 有录音文件时延后转录；不保存音频时保留实时转录。
+    if auto_save {
+        return false;
+    }
+
+    match transcription::validate_transcription_model_ready(app).await {
+        Ok(()) => true,
+        Err(error) => {
+            info!("No transcription model ready ({error}); preserving an audio-only recording");
+            false
+        }
     }
 }
 
@@ -461,23 +477,6 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         ));
     }
 
-    // Check whether a transcription model is available. If not, allow recording in audio-only
-    // mode so the user can transcribe the saved recording afterward.
-    info!("🔍 Checking transcription model availability before starting recording...");
-    let live_transcription_enabled = match transcription::validate_transcription_model_ready(&app).await {
-        Ok(()) => {
-            info!("✅ Transcription model validation passed; live transcription enabled");
-            true
-        }
-        Err(validation_error) => {
-            info!(
-                "ℹ️ No transcription model ready ({}); proceeding in audio-only recording mode",
-                validation_error
-            );
-            false
-        }
-    };
-
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
         "message": "录音初始化已开始"
@@ -547,6 +546,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
+    let live_transcription_enabled = should_use_live_transcription(&app, auto_save).await;
     // Ensure audio is always persisted when recording without live transcription
     let effective_auto_save = auto_save || !live_transcription_enabled;
 
@@ -698,23 +698,6 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         ));
     }
 
-    // Check whether a transcription model is available. If not, allow recording in audio-only
-    // mode so the user can transcribe the saved recording afterward.
-    info!("🔍 Checking transcription model availability before starting recording...");
-    let live_transcription_enabled = match transcription::validate_transcription_model_ready(&app).await {
-        Ok(()) => {
-            info!("✅ Transcription model validation passed; live transcription enabled");
-            true
-        }
-        Err(validation_error) => {
-            info!(
-                "ℹ️ No transcription model ready ({}); proceeding in audio-only recording mode",
-                validation_error
-            );
-            false
-        }
-    };
-
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
         "message": "录音初始化已开始"
@@ -771,6 +754,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
+    let live_transcription_enabled = should_use_live_transcription(&app, auto_save).await;
     // Ensure audio is always persisted when recording without live transcription
     let effective_auto_save = auto_save || !live_transcription_enabled;
 
@@ -977,7 +961,14 @@ async fn stop_recording_for_session<R: Runtime>(
     );
 
     // Keep capture live until the WebView finishes speaking. Device failures skip speech.
-    if expected_session.is_none() {
+    if expected_session.is_none()
+        && app.store("preferences.json").map_or(true, |store| {
+            store
+                .get("announce_recording_end")
+                .and_then(|value| value.as_bool())
+                != Some(false)
+        })
+    {
         use tauri::Listener;
         let reply = format!("announcement-done-{}", uuid::Uuid::new_v4());
         let (tx, rx) = tokio::sync::oneshot::channel();

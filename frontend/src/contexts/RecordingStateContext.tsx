@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
 import { emit, listen } from '@tauri-apps/api/event';
-import { announceRecordingTime } from '@/lib/recording-announcement';
+import { announceRecordingStart, announceRecordingTime } from '@/lib/recording-announcement';
 import { resolveDeviceLabel } from '@/lib/audioDevices';
 
 /**
@@ -150,7 +150,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         // Recording started
         const unlistenStarted = await recordingService.onRecordingStarted((payload) => {
           if (disposed) return;
-          announceRecordingTime('开始');
+          void announceRecordingStart();
           console.log('[RecordingStateContext] Recording started event', payload);
           setState(prev => ({
             ...prev,
@@ -183,8 +183,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         unsubscribers.push(unlistenShutdown);
         const unlistenAnnouncement = await listen<string>('announce-recording-end', async ({ payload }) => {
           if (disposed || !/^announcement-done-[0-9a-f-]{36}$/.test(payload)) return;
-          await announceRecordingTime('结束');
-          await emit(payload);
+          try {
+            await announceRecordingTime('结束');
+          } finally {
+            await emit(payload);
+          }
         });
         unsubscribers.push(unlistenAnnouncement);
 

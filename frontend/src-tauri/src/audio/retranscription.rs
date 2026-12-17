@@ -790,6 +790,35 @@ pub struct RetranscriptionStarted {
     pub message: String,
 }
 
+/// 等录音和会议保存完成后，使用当前配置的模型转录音频。
+#[tauri::command]
+pub async fn transcribe_saved_recording<R: Runtime>(
+    app: AppHandle<R>,
+    meeting_id: String,
+    meeting_folder_path: String,
+) -> Result<RetranscriptionResult, String> {
+    let config = crate::api::api::api_get_transcript_config(app.clone(), app.state(), None)
+        .await?
+        .ok_or_else(|| "未配置转录模型".to_string())?;
+
+    match config.provider.as_str() {
+        "parakeet" => crate::parakeet_engine::commands::parakeet_init().await?,
+        "localWhisper" | "whisper" => crate::whisper_engine::commands::whisper_init().await?,
+        _ => return Err("请在设置中选择 Whisper 或 Parakeet 转录模型。".to_string()),
+    }
+
+    start_retranscription(
+        app,
+        meeting_id,
+        meeting_folder_path,
+        None,
+        Some(config.model),
+        Some(config.provider),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 // Start retranscription (Beta gated using configContext.betaFeatures)
 #[tauri::command]
 pub async fn start_retranscription_command<R: Runtime>(

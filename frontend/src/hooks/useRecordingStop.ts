@@ -94,6 +94,8 @@ export function useRecordingStop(
             // Store folder_path and meeting_name for later use in handleRecordingStop
             if (folder_path) {
               sessionStorage.setItem('last_recording_folder_path', folder_path);
+            } else {
+              sessionStorage.removeItem('last_recording_folder_path');
             }
             if (meeting_name) {
               sessionStorage.setItem('last_recording_meeting_name', meeting_name);
@@ -285,30 +287,6 @@ export function useRecordingStop(
             });
           }
 
-          if (shouldDetectSummaryLanguage) {
-            try {
-              await detectAndCacheSummaryLanguage(
-                meetingId,
-                freshTranscripts.map(t => t.text)
-              );
-            } catch (error) {
-              console.warn('Failed to detect summary language for new meeting:', error);
-              toast.warning('无法检测摘要语言', {
-                description: '会议已保存，但“自动”未能检测出摘要语言。',
-              });
-            }
-          }
-
-          console.log('✅ Successfully saved COMPLETE meeting with ID:', meetingId);
-          console.log('   Transcripts:', freshTranscripts.length);
-          console.log('   folder_path:', folderPath);
-
-          // Kick off speaker diarization in the background. It must not block
-          // navigation; failures are surfaced on the meeting page instead.
-          void invoke('api_run_diarization', { meetingId }).catch((error) => {
-            console.warn('Failed to start speaker diarization:', error);
-          });
-
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
 
@@ -319,12 +297,38 @@ export function useRecordingStop(
           // Clean up IndexedDB meeting ID (redundant with markMeetingAsSaved cleanup, but ensures cleanup)
           sessionStorage.removeItem('indexeddb_current_meeting_id');
 
+          let transcriptCount = freshTranscripts.length;
+          if (!wasLiveTranscription) {
+            setStatus(RecordingStatus.PROCESSING_TRANSCRIPTS, '录音已保存，正在转录…');
+            try {
+              if (!folderPath) throw new Error('未找到本次录音的保存目录。');
+              const result = await invoke<{ segments_count: number }>('transcribe_saved_recording', {
+                meetingId,
+                meetingFolderPath: folderPath,
+              });
+              transcriptCount = result.segments_count;
+            } catch (error) {
+              toast.warning('自动转录未完成', {
+                description: `会议已保存。${error instanceof Error ? error.message : String(error)}`,
+              });
+            }
+          } else {
+            // 批量转录完成后会自行触发说话人识别。
+            void invoke('api_run_diarization', { meetingId }).catch((error) => {
+              console.warn('Failed to start speaker diarization:', error);
+            });
+          }
+
           // Refetch meetings and set current meeting
           await refetchMeetings();
+          let transcriptTexts = freshTranscripts.map(t => t.text);
 
           try {
             const meetingData = await storageService.getMeeting(meetingId);
             if (meetingData) {
+              if (!wasLiveTranscription && transcriptCount > 0) {
+                transcriptTexts = meetingData.transcripts.map((t: { text: string }) => t.text);
+              }
               setCurrentMeeting({
                 id: meetingId,
                 title: meetingData.title
@@ -336,14 +340,25 @@ export function useRecordingStop(
             setCurrentMeeting({ id: meetingId, title: savedMeetingName || meetingTitle || '新会议' });
           }
 
+          if (shouldDetectSummaryLanguage && transcriptTexts.length > 0) {
+            try {
+              await detectAndCacheSummaryLanguage(meetingId, transcriptTexts);
+            } catch (error) {
+              console.warn('Failed to detect summary language for new meeting:', error);
+              toast.warning('无法检测摘要语言', {
+                description: '会议已保存，但“自动”未能检测出摘要语言。',
+              });
+            }
+          }
+
           // Mark as completed
           setStatus(RecordingStatus.COMPLETED);
 
           // Show success toast with navigation option
           toast.success('录音已保存！', {
-            description: !wasLiveTranscription && freshTranscripts.length === 0
-              ? '录音文件已保存，进入会议详情后可选择模型进行转录。'
-              : `已保存 ${freshTranscripts.length} 条转录。`,
+            description: transcriptCount > 0
+              ? `已保存 ${transcriptCount} 条转录。`
+              : '本次会议没有生成转录。',
             action: {
               label: '查看会议',
               onClick: () => {
@@ -353,9 +368,9 @@ export function useRecordingStop(
             duration: 10000,
           });
 
-          // Auto-navigate after a short delay with source parameter
+          // Auto-navigate after a short delay
           setTimeout(() => {
-            router.push(`/meeting-details?id=${meetingId}&source=recording`);
+            router.push(`/meeting-details?id=${meetingId}`);
             clearTranscripts()
 
             // Reset to IDLE after navigation

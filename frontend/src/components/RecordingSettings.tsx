@@ -8,6 +8,9 @@ import { cachedDeviceLabel } from '@/lib/audioDevices';
 import { toast } from 'sonner';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { recordingAnnouncementOptions } from '@/lib/recording-announcement';
+
+type AnnouncementKey = (typeof recordingAnnouncementOptions)[number]['key'];
 
 export interface RecordingPreferences {
   device_selection_version: [number, number];
@@ -65,6 +68,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
+  const [announcements, setAnnouncements] = useState<Record<AnnouncementKey, boolean> | null>(null);
+  const [savingAnnouncement, setSavingAnnouncement] = useState(false);
   const [isChoosingFolder, setIsChoosingFolder] = useState(false);
   const { isRecording } = useRecordingState();
   const { setSelectedDevices } = useConfig();
@@ -93,19 +98,24 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     loadPreferences();
   }, []);
 
-  // Load recording notification preference
+  // Load recording feedback preferences
   useEffect(() => {
-    const loadNotificationPref = async () => {
+    const loadFeedbackPreferences = async () => {
       try {
         const { Store } = await import('@tauri-apps/plugin-store');
         const store = await Store.load('preferences.json');
         const show = await store.get<boolean>('show_recording_notification') ?? true;
         setShowRecordingNotification(show);
+        const [start, end] = await Promise.all([
+          store.get<boolean>('announce_recording_start'),
+          store.get<boolean>('announce_recording_end'),
+        ]);
+        setAnnouncements({ announce_recording_start: start !== false, announce_recording_end: end !== false });
       } catch (error) {
-        console.error('Failed to load notification preference:', error);
+        console.error('Failed to load recording feedback preferences:', error);
       }
     };
-    loadNotificationPref();
+    loadFeedbackPreferences();
   }, []);
 
   const handleAutoSaveToggle = async (enabled: boolean) => {
@@ -205,6 +215,30 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     }
   };
 
+  const handleAnnouncementToggle = async (key: AnnouncementKey, enabled: boolean) => {
+    setSavingAnnouncement(true);
+    try {
+      const { Store } = await import('@tauri-apps/plugin-store');
+      const store = await Store.load('preferences.json');
+      const previous = await store.get<boolean>(key);
+      await store.set(key, enabled);
+      try {
+        await store.save();
+      } catch (error) {
+        if (previous === undefined) await store.delete(key);
+        else await store.set(key, previous);
+        throw error;
+      }
+      setAnnouncements(current => current && { ...current, [key]: enabled });
+      toast.success('偏好已保存');
+    } catch (error) {
+      console.error('Failed to save recording announcement preference:', error);
+      toast.error('保存偏好失败');
+    } finally {
+      setSavingAnnouncement(false);
+    }
+  };
+
   const savePreferences = async (prefs: RecordingPreferences) => {
     setSaving(true);
     try {
@@ -261,7 +295,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-foreground">保存录音文件</div>
               <div className="text-xs text-muted-foreground mt-0.5">
-                录音结束后自动保存混合音频文件到本地目录
+                录音期间不实时转录，结束后保存混合音频并自动转录
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
@@ -347,7 +381,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
             <div className="flex items-start gap-2.5 p-3.5 border border-amber-500/30 rounded-lg bg-amber-500/10">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div className="text-xs text-amber-800 dark:text-amber-300">
-                音频保存已关闭。开启「保存录音文件」后，会议音频将被自动保存。
+                已关闭保存录音文件。转录模型可用时，将在录音期间实时转录。
               </div>
             </div>
           )}
@@ -370,6 +404,17 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
               />
             </div>
           </div>
+          {recordingAnnouncementOptions.map(({ key, label }) => (
+            <div key={key} className="flex items-center justify-between gap-4 p-4 border border-border rounded-lg bg-muted/50">
+              <label htmlFor={key} className="text-sm font-medium text-foreground">{label}</label>
+              <Switch
+                id={key}
+                checked={announcements?.[key] ?? true}
+                disabled={!announcements || savingAnnouncement}
+                onCheckedChange={enabled => void handleAnnouncementToggle(key, enabled)}
+              />
+            </div>
+          ))}
         </div>
       </div>
 
