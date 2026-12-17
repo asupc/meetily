@@ -4,6 +4,7 @@ import { Transcript, TranscriptSegmentData } from '@/types';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { RetranscribeDialog } from './RetranscribeDialog';
+import { TerminologyProofreadDialog } from './TerminologyProofreadDialog';
 import { Button } from '@/components/ui/button';
 import { Mic, Sparkles } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -59,6 +60,7 @@ export function TranscriptPanel({
   onManageSpeakers,
 }: TranscriptPanelProps) {
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+  const [showProofreadDialog, setShowProofreadDialog] = useState(false);
 
   const handleRetranscribeComplete = useCallback(async () => {
     if (onRefetchTranscripts) {
@@ -100,6 +102,7 @@ export function TranscriptPanel({
           meetingFolderPath={meetingFolderPath}
           onRefetchTranscripts={onRefetchTranscripts}
           onOpenRetranscribe={canTranscribeAudio ? () => setShowRetranscribeDialog(true) : undefined}
+          onOpenProofread={meetingId ? () => setShowProofreadDialog(true) : undefined}
           onManageSpeakers={onManageSpeakers}
         />
       </div>
@@ -155,6 +158,16 @@ export function TranscriptPanel({
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
           hasExistingTranscripts={effectiveTranscriptCount > 0}
+          onComplete={handleRetranscribeComplete}
+        />
+      )}
+
+      {meetingId && (
+        <TerminologyProofreadDialog
+          open={showProofreadDialog}
+          onOpenChange={setShowProofreadDialog}
+          meetingId={meetingId}
+          transcriptCount={effectiveTranscriptCount}
           onComplete={handleRetranscribeComplete}
         />
       )}

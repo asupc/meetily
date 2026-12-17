@@ -23,6 +23,15 @@ import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/constants/languages';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
+import { TerminologySelector } from '@/components/TerminologySelector';
+import {
+  DEFAULT_TERMINOLOGY_PREFERENCES,
+  TerminologyPreferences,
+  buildEffectiveVocabulary,
+  loadTerminologyPreferences,
+  saveTerminologyPreferences,
+} from '@/lib/terminology-preferences';
+import type { ProofreadResult } from './TerminologyProofreadDialog';
 
 interface RetranscribeDialogProps {
   open: boolean;
@@ -52,6 +61,16 @@ interface RetranscriptionError {
   error: string;
 }
 
+interface ProofreadProgressEvent {
+  meeting_id: string;
+  current_batch: number;
+  total_batches: number;
+  progress_percentage: number;
+  message: string;
+}
+
+type DialogPhase = 'idle' | 'transcribing' | 'proofreading';
+
 export function RetranscribeDialog({
   open,
   onOpenChange,
@@ -62,10 +81,15 @@ export function RetranscribeDialog({
 }: RetranscribeDialogProps) {
   const router = useRouter();
   const { selectedLanguage, transcriptModelConfig } = useConfig();
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [phase, setPhase] = useState<DialogPhase>('idle');
   const [progress, setProgress] = useState<RetranscriptionProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
+  const [termPrefs, setTermPrefs] = useState<TerminologyPreferences>(
+    DEFAULT_TERMINOLOGY_PREFERENCES
+  );
+
+  const isProcessing = phase !== 'idle';
 
   // Use centralized model fetching hook
   const {
@@ -77,11 +101,15 @@ export function RetranscribeDialog({
     resetSelection,
   } = useTranscriptionModels(transcriptModelConfig);
 
-  // Stable refs for callbacks to avoid listener re-registration
+  // Stable refs for callbacks and latest terminology preferences to avoid listener re-registration
   const onCompleteRef = useRef(onComplete);
   const onOpenChangeRef = useRef(onOpenChange);
+  const termPrefsRef = useRef(termPrefs);
+  const phaseRef = useRef<DialogPhase>(phase);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
   useEffect(() => { onOpenChangeRef.current = onOpenChange; }, [onOpenChange]);
+  useEffect(() => { termPrefsRef.current = termPrefs; }, [termPrefs]);
+  useEffect(() => { phaseRef.current = phase; }, [phase]);
 
   // Track previous open state to only reset on closed→open transition
   const prevOpenRef = useRef(false);
@@ -104,17 +132,18 @@ export function RetranscribeDialog({
 
     if (open && !wasOpen) {
       resetSelection();
-      setIsProcessing(false);
+      setPhase('idle');
       setProgress(null);
       setError(null);
       setSelectedLang(selectedLanguage || 'auto');
 
-      // Fetch available models using centralized hook
+      // Fetch available models & saved terminology preferences
       fetchModels();
+      loadTerminologyPreferences().then(setTermPrefs);
     }
-  }, [open, selectedLanguage, transcriptModelConfig, fetchModels]);
+  }, [open, selectedLanguage, transcriptModelConfig, fetchModels, resetSelection]);
 
-  // Listen for retranscription events
+  // Listen for retranscription & post-transcription proofread events
   useEffect(() => {
     if (!open) return;
 
@@ -122,11 +151,11 @@ export function RetranscribeDialog({
     const cleanedUpRef = { current: false };
 
     const setupListeners = async () => {
-      // Progress events
+      // Progress events (speech recognition)
       const unlistenProgress = await listen<RetranscriptionProgress>(
         'retranscription-progress',
         (event) => {
-          if (event.payload.meeting_id === meetingId) {
+          if (event.payload.meeting_id === meetingId && phaseRef.current === 'transcribing') {
             setProgress(event.payload);
           }
         }
@@ -137,18 +166,98 @@ export function RetranscribeDialog({
       }
       unlisteners.push(unlistenProgress);
 
+      // Progress events (post-transcription terminology proofread)
+      const unlistenProofreadProgress = await listen<ProofreadProgressEvent>(
+        'transcript-proofread-progress',
+        (event) => {
+          if (event.payload.meeting_id === meetingId && phaseRef.current === 'proofreading') {
+            setProgress({
+              meeting_id: meetingId,
+              stage: `术语校对 (${event.payload.current_batch}/${event.payload.total_batches})`,
+              progress_percentage: event.payload.progress_percentage,
+              message: event.payload.message,
+            });
+          }
+        }
+      );
+      if (cleanedUpRef.current) {
+        unlistenProofreadProgress();
+        unlisteners.forEach(u => u());
+        return;
+      }
+      unlisteners.push(unlistenProofreadProgress);
+
       // Completion event
       const unlistenComplete = await listen<RetranscriptionResult>(
         'retranscription-complete',
-        (event) => {
-          if (event.payload.meeting_id === meetingId) {
-            setIsProcessing(false);
-            toast.success(
-              `转录完成！已生成 ${event.payload.segments_count} 条转录片段。`
-            );
+        async (event) => {
+          if (event.payload.meeting_id !== meetingId) return;
+
+          const segmentsCount = event.payload.segments_count;
+          const currentTermPrefs = termPrefsRef.current;
+          const { industryNames, vocabulary } = buildEffectiveVocabulary(currentTermPrefs);
+          const shouldAutoProofread =
+            currentTermPrefs.autoProofreadAfterTranscription &&
+            vocabulary.length > 0 &&
+            segmentsCount > 0;
+
+          if (!shouldAutoProofread) {
+            setPhase('idle');
+            toast.success(`转录完成！已生成 ${segmentsCount} 条转录片段。`);
             onCompleteRef.current?.();
             onOpenChangeRef.current(false);
+            return;
           }
+
+          // Seamlessly run automatic LLM terminology proofreading
+          setPhase('proofreading');
+          setProgress({
+            meeting_id: meetingId,
+            stage: '术语校对',
+            progress_percentage: 5,
+            message: '语音转录已完成，正在自动进行行业术语校对…',
+          });
+
+          try {
+            const proofreadResult = await invoke<ProofreadResult>(
+              'proofread_meeting_transcripts',
+              {
+                meetingId,
+                industryNames,
+                vocabulary,
+              }
+            );
+            setPhase('idle');
+            if (proofreadResult.updated_segments > 0) {
+              toast.success(
+                `转录完成（${segmentsCount} 条），已自动校对修正 ${proofreadResult.updated_segments} 条术语片段。`
+              );
+            } else {
+              toast.success(
+                `转录完成（${segmentsCount} 条），行业术语校对已完成。`
+              );
+            }
+          } catch (err: unknown) {
+            setPhase('idle');
+            const msg =
+              typeof err === 'string'
+                ? err
+                : err instanceof Error
+                  ? err.message
+                  : String(err);
+            if (msg.includes('取消')) {
+              toast.info(
+                `转录已完成（${segmentsCount} 条），已跳过自动术语校对。`
+              );
+            } else {
+              toast.warning(
+                `转录已完成（${segmentsCount} 条），但自动术语校对未完成：${msg}。可随时点击「术语校对」重试。`
+              );
+            }
+          }
+
+          onCompleteRef.current?.();
+          onOpenChangeRef.current(false);
         }
       );
       if (cleanedUpRef.current) {
@@ -163,7 +272,7 @@ export function RetranscribeDialog({
         'retranscription-error',
         (event) => {
           if (event.payload.meeting_id === meetingId) {
-            setIsProcessing(false);
+            setPhase('idle');
             setError(event.payload.error);
           }
         }
@@ -190,7 +299,10 @@ export function RetranscribeDialog({
       return;
     }
 
-    setIsProcessing(true);
+    // Persist user's industry & custom terms before starting transcription
+    await saveTerminologyPreferences(termPrefs);
+
+    setPhase('transcribing');
     setError(null);
     setProgress(null);
 
@@ -204,18 +316,28 @@ export function RetranscribeDialog({
         model: selectedModelDetails?.name || null,
         provider: selectedModelDetails?.provider || null,
       });
-    } catch (err: any) {
-      setIsProcessing(false);
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
+    } catch (err: unknown) {
+      setPhase('idle');
+      const errorMsg =
+        typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
       setError(errorMsg);
     }
   };
 
   const handleCancel = async () => {
-    if (isProcessing) {
+    if (phase === 'proofreading') {
+      try {
+        await invoke('cancel_transcript_proofread_command');
+      } catch (err) {
+        console.error('Failed to cancel terminology proofreading:', err);
+      }
+      return;
+    }
+
+    if (phase === 'transcribing') {
       try {
         await invoke('cancel_retranscription_command');
-        setIsProcessing(false);
+        setPhase('idle');
         setProgress(null);
         toast.info('重新转录已取消');
       } catch (err) {
@@ -248,13 +370,18 @@ export function RetranscribeDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[450px]"
+        className="sm:max-w-[520px] max-h-[85vh] overflow-y-auto"
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {isProcessing ? (
+            {phase === 'proofreading' ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+                正在自动进行行业术语校对…
+              </>
+            ) : phase === 'transcribing' ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
                 {hasExistingTranscripts ? '正在重新转录…' : '正在转录录音…'}
@@ -277,12 +404,12 @@ export function RetranscribeDialog({
               : error
                 ? (hasExistingTranscripts ? '重新转录时发生错误' : '转录时发生错误')
                 : (hasExistingTranscripts
-                  ? '使用不同的语言或模型重新转录该录音，新结果将覆盖当前转录内容'
-                  : '选择语言与已下载的语音模型来转录本次录音')}
+                  ? '选择语言、语音模型及行业词表重新转录，新结果将覆盖当前转录内容'
+                  : '选择语言、语音模型及行业词表来转录本次录音')}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="space-y-4 py-3">
           {!isProcessing && !error && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
@@ -325,9 +452,6 @@ export function RetranscribeDialog({
                   ))}
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {hasExistingTranscripts ? '选择用于重新转录的语音模型' : '选择用于转录的语音模型'}
-              </p>
             </div>
           )}
 
@@ -352,10 +476,21 @@ export function RetranscribeDialog({
             </div>
           )}
 
+          {!isProcessing && !error && availableModels.length > 0 && (
+            <div className="pt-2 border-t border-border">
+              <TerminologySelector
+                value={termPrefs}
+                onChange={setTermPrefs}
+                showAutoToggle={true}
+                compact={true}
+              />
+            </div>
+          )}
+
           {isProcessing && progress && (
-            <div className="space-y-2">
+            <div className="space-y-2 py-2">
               <div className="relative">
-                <div className="w-full bg-border rounded-full h-3">
+                <div className="w-full bg-border rounded-full h-3 overflow-hidden">
                   <div
                     className="bg-blue-600 h-3 rounded-full transition-all duration-300 ease-out"
                     style={{ width: `${Math.min(progress.progress_percentage, 100)}%` }}
@@ -398,7 +533,7 @@ export function RetranscribeDialog({
           {isProcessing && (
             <Button variant="outline" onClick={handleCancel}>
               <X className="h-4 w-4 mr-2" />
-              取消
+              {phase === 'proofreading' ? '跳过校对' : '取消'}
             </Button>
           )}
           {error && (

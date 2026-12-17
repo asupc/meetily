@@ -1,0 +1,159 @@
+'use client';
+
+import React, { useMemo } from 'react';
+import { BookOpen, Check, Sparkles } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import {
+  INDUSTRY_PRESETS,
+  TerminologyPreferences,
+  buildEffectiveVocabulary,
+} from '@/lib/terminology-preferences';
+
+interface TerminologySelectorProps {
+  value: TerminologyPreferences;
+  onChange: (next: TerminologyPreferences) => void;
+  showAutoToggle?: boolean;
+  compact?: boolean;
+  disabled?: boolean;
+}
+
+export function TerminologySelector({
+  value,
+  onChange,
+  showAutoToggle = true,
+  compact = false,
+  disabled = false,
+}: TerminologySelectorProps) {
+  const { vocabulary } = useMemo(() => buildEffectiveVocabulary(value), [value]);
+
+  const toggleIndustry = (presetId: string) => {
+    if (disabled) return;
+    const exists = value.selectedIndustries.includes(presetId);
+    const nextIndustries = exists
+      ? value.selectedIndustries.filter((id) => id !== presetId)
+      : [...value.selectedIndustries, presetId];
+    onChange({
+      ...value,
+      selectedIndustries: nextIndustries,
+    });
+  };
+
+  return (
+    <div className={compact ? 'space-y-3' : 'space-y-4'}>
+      {showAutoToggle && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+              <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span>转录后自动进行 LLM 术语校对</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              手动转录完成后，自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写
+            </p>
+          </div>
+          <Switch
+            checked={value.autoProofreadAfterTranscription}
+            onCheckedChange={(checked) =>
+              onChange({
+                ...value,
+                autoProofreadAfterTranscription: checked,
+              })
+            }
+            disabled={disabled}
+          />
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <Label className="text-sm font-medium text-foreground flex items-center gap-1.5">
+            <BookOpen className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>行业预设词表（可多选）</span>
+          </Label>
+          <span className="text-xs text-muted-foreground">
+            已生效 {vocabulary.length} 个词条
+          </span>
+        </div>
+
+        <div className={compact ? 'flex flex-wrap gap-1.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-2'}>
+          {INDUSTRY_PRESETS.map((preset) => {
+            const selected = value.selectedIndustries.includes(preset.id);
+            if (compact) {
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => toggleIndustry(preset.id)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    selected
+                      ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                      : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                  } ${disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                  title={preset.description}
+                >
+                  {selected && <Check className="h-3 w-3 shrink-0" />}
+                  <span>{preset.name}</span>
+                </button>
+              );
+            }
+
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={disabled}
+                onClick={() => toggleIndustry(preset.id)}
+                className={`text-left rounded-lg border p-3 transition-colors ${
+                  selected
+                    ? 'border-blue-500 bg-blue-500/10'
+                    : 'border-border bg-background hover:border-foreground/25'
+                } ${disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-foreground">{preset.name}</span>
+                  <span
+                    className={`inline-flex h-4 w-4 items-center justify-center rounded border text-[10px] ${
+                      selected
+                        ? 'border-blue-500 bg-blue-600 text-white'
+                        : 'border-muted-foreground/40'
+                    }`}
+                  >
+                    {selected && <Check className="h-3 w-3" />}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-1 line-clamp-1">
+                  {preset.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label className="text-sm font-medium text-foreground">
+          自定义术语 / 纠错映射（可选）
+        </Label>
+        <Textarea
+          value={value.customTerms}
+          onChange={(e) =>
+            onChange({
+              ...value,
+              customTerms: e.target.value,
+            })
+          }
+          disabled={disabled}
+          rows={compact ? 2 : 3}
+          placeholder="每行一个或用逗号分隔，支持“误写 => 正确术语”，例如：MES, Mask, COA, 马斯克 => Mask, 麦克思 => MES"
+          className="text-xs resize-y"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          支持公司简称、项目代号、人名或常见同音误写映射；保存后每次转录和校对都会自动复用。
+        </p>
+      </div>
+    </div>
+  );
+}

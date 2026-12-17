@@ -1,11 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
-import { Eye, EyeOff, Lock, Unlock, Cpu, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Unlock, Cpu, CheckCircle2, Sparkles } from 'lucide-react';
 import { ModelManager } from './WhisperModelManager';
+import { TerminologySelector } from './TerminologySelector';
+import {
+    DEFAULT_TERMINOLOGY_PREFERENCES,
+    TerminologyPreferences,
+    loadTerminologyPreferences,
+    saveTerminologyPreferences,
+} from '@/lib/terminology-preferences';
 
 export interface TranscriptModelProps {
     provider: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
@@ -36,6 +43,31 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     const [uiProvider, setUiProvider] = useState<TranscriptModelProps['provider']>(
         transcriptModelConfig.provider === 'parakeet' ? 'localWhisper' : transcriptModelConfig.provider
     );
+    const [termPrefs, setTermPrefs] = useState<TerminologyPreferences>(DEFAULT_TERMINOLOGY_PREFERENCES);
+    const [termSavedHint, setTermSavedHint] = useState<boolean>(false);
+    const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        loadTerminologyPreferences().then(setTermPrefs);
+        return () => {
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+            }
+        };
+    }, []);
+
+    const handleTerminologyChange = (next: TerminologyPreferences) => {
+        setTermPrefs(next);
+        setTermSavedHint(false);
+        if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+        }
+        saveTimerRef.current = setTimeout(async () => {
+            await saveTerminologyPreferences(next);
+            setTermSavedHint(true);
+            setTimeout(() => setTermSavedHint(false), 2000);
+        }, 350);
+    };
 
     // Sync uiProvider when backend config changes (e.g., after model selection or initial load)
     useEffect(() => {
@@ -214,6 +246,37 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         </div>
                     )}
                 </div>
+            </div>
+
+            {/* Industry Terminology & LLM Proofreading Card */}
+            <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+                    <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-lg bg-purple-500/15 border border-purple-500/25 flex items-center justify-center text-purple-600 dark:text-purple-400 shrink-0 mt-0.5">
+                            <Sparkles className="w-4 h-4" />
+                        </div>
+                        <div>
+                            <h3 className="text-base font-semibold text-foreground">行业术语与转录校对</h3>
+                            <p className="text-sm text-muted-foreground mt-0.5">
+                                预先配置所属行业与常用术语，手动转录后自动纠正行业缩写与同音错别字，也可在会议页随时单独重新校对。
+                            </p>
+                        </div>
+                    </div>
+
+                    {termSavedHint && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-xs font-medium text-emerald-700 dark:text-emerald-300 shrink-0">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>已自动保存</span>
+                        </div>
+                    )}
+                </div>
+
+                <TerminologySelector
+                    value={termPrefs}
+                    onChange={handleTerminologyChange}
+                    showAutoToggle={true}
+                    compact={false}
+                />
             </div>
 
             {uiProvider === 'localWhisper' && (

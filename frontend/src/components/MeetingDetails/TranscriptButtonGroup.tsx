@@ -3,8 +3,9 @@
 import { useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, FolderOpen, RefreshCw, Users } from 'lucide-react';
+import { Copy, FolderOpen, RefreshCw, Sparkles, Users } from 'lucide-react';
 import { RetranscribeDialog } from './RetranscribeDialog';
+import { TerminologyProofreadDialog } from './TerminologyProofreadDialog';
 
 
 interface TranscriptButtonGroupProps {
@@ -15,6 +16,7 @@ interface TranscriptButtonGroupProps {
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
   onOpenRetranscribe?: () => void;
+  onOpenProofread?: () => void;
   onManageSpeakers?: () => void;
 }
 
@@ -27,9 +29,11 @@ export function TranscriptButtonGroup({
   meetingFolderPath,
   onRefetchTranscripts,
   onOpenRetranscribe,
+  onOpenProofread,
   onManageSpeakers,
 }: TranscriptButtonGroupProps) {
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+  const [showProofreadDialog, setShowProofreadDialog] = useState(false);
 
   const canTranscribeAudio = Boolean(meetingId && meetingFolderPath);
   const hasExistingTranscripts = transcriptCount > 0;
@@ -85,6 +89,30 @@ export function TranscriptButtonGroup({
           </Button>
         )}
 
+        {meetingId && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="px-2 @[22rem]:px-3"
+            onClick={() => {
+              if (onOpenProofread) {
+                onOpenProofread();
+              } else {
+                setShowProofreadDialog(true);
+              }
+            }}
+            disabled={!hasExistingTranscripts}
+            title={
+              hasExistingTranscripts
+                ? '使用行业词表与大语言模型单独校对专业术语'
+                : '暂无可校对的转录内容'
+            }
+          >
+            <Sparkles className="@[22rem]:mr-2" size={16} />
+            <span className="hidden @[22rem]:inline">术语校对</span>
+          </Button>
+        )}
+
         {canTranscribeAudio && (
           <Button
             size="sm"
@@ -114,6 +142,16 @@ export function TranscriptButtonGroup({
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
           hasExistingTranscripts={hasExistingTranscripts}
+          onComplete={handleRetranscribeComplete}
+        />
+      )}
+
+      {!onOpenProofread && meetingId && (
+        <TerminologyProofreadDialog
+          open={showProofreadDialog}
+          onOpenChange={setShowProofreadDialog}
+          meetingId={meetingId}
+          transcriptCount={transcriptCount}
           onComplete={handleRetranscribeComplete}
         />
       )}

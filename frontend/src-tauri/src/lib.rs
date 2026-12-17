@@ -954,6 +954,9 @@ pub fn run() {
             audio::retranscription::start_retranscription_command,
             audio::retranscription::cancel_retranscription_command,
             audio::retranscription::is_retranscription_in_progress_command,
+            // Terminology proofreading commands
+            summary::terminology_proofread::proofread_meeting_transcripts,
+            summary::terminology_proofread::cancel_transcript_proofread_command,
             // Import audio commands
             audio::import::select_and_validate_audio_command,
             audio::import::validate_audio_file_command,
