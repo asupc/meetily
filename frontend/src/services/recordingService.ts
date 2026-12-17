@@ -32,6 +32,7 @@ export interface RecordingStoppedPayload {
   folder_path?: string;
   meeting_name?: string;
   live_transcription?: boolean;
+  meeting_id?: string | null;
 }
 
 // Bound the start invoke: > ~40s Bluetooth mic cold-start and ~90s worst-case

@@ -145,13 +145,21 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         // Listen for recording-stopped event
         unlistenRecordingStopped = await recordingService.onRecordingStopped(async (payload) => {
           try {
-            if (currentMeetingId) {
+            const activeMeetingId = currentMeetingId || sessionStorage.getItem('indexeddb_current_meeting_id');
+            if (activeMeetingId) {
               // Update folder path in IndexedDB
-              const metadata = await indexedDBService.getMeetingMetadata(currentMeetingId);
+              const metadata = await indexedDBService.getMeetingMetadata(activeMeetingId);
 
               if (metadata && payload.folder_path) {
                 metadata.folderPath = payload.folder_path;
                 await indexedDBService.saveMeetingMetadata(metadata);
+              }
+
+              // Backend already persisted this audio-only recording directly to SQLite
+              if (payload.meeting_id) {
+                await indexedDBService.markMeetingSaved(activeMeetingId);
+                setCurrentMeetingId(null);
+                sessionStorage.removeItem('indexeddb_current_meeting_id');
               }
             }
           } catch (error) {
@@ -492,9 +500,6 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     const meetingId = currentMeetingId || sessionStorage.getItem('indexeddb_current_meeting_id');
 
     if (!meetingId) {
-      console.error('[IndexedDB] ❌ Cannot mark meeting as saved: No meeting ID available!');
-      console.error('[IndexedDB] currentMeetingId:', currentMeetingId);
-      console.error('[IndexedDB] sessionStorage:', sessionStorage.getItem('indexeddb_current_meeting_id'));
       return;
     }
 

@@ -17,15 +17,14 @@ import { useRecordingStop } from '@/hooks/useRecordingStop';
  * and triggers the full post-processing flow (save to database and navigate)
  * regardless of which page the user is currently on.
  */
-export function RecordingPostProcessingProvider({ children }: { children: React.ReactNode }) {
-  // No-op functions since the global RecordingStateContext already handles state updates
-  // These are only needed for the hook's local component state management
-  const setIsRecording = () => { };
-  const setIsRecordingDisabled = () => { };
+// Stable no-op callbacks since RecordingStateContext already owns global recording state.
+const noopSetIsRecording = () => { };
+const noopSetIsRecordingDisabled = () => { };
 
+export function RecordingPostProcessingProvider({ children }: { children: React.ReactNode }) {
   const {
     handleRecordingStop,
-  } = useRecordingStop(setIsRecording, setIsRecordingDisabled);
+  } = useRecordingStop(noopSetIsRecording, noopSetIsRecordingDisabled);
 
   useEffect(() => {
     let unlistenFn: (() => void) | undefined;

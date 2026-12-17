@@ -1262,9 +1262,11 @@ async fn stop_recording_for_session<R: Runtime>(
     IS_RECORDING.store(false, Ordering::SeqCst);
     // IS_RECORDING_STOPPING is cleared by _stopping_guard on scope exit.
 
-    // Step 4.5: Prepare metadata for frontend (NO database save)
-    // NOTE: We do NOT save to database here. The frontend will save after all transcripts are displayed.
-    // This ensures the user sees all transcripts streaming in before the database save happens.
+    // Step 4.5: Prepare metadata and persist audio-only recordings immediately.
+    // Live-transcription sessions still let the frontend save once all streamed segments flush;
+    // audio-only sessions have no streamed segments to wait for, so persisting the meeting row
+    // here guarantees the recording appears in Meeting Notes even if the user navigates away or
+    // disables post-recording auto-transcription.
     let (folder_path_str, meeting_name_str) = match (&meeting_folder, &meeting_name) {
         (Some(path), Some(name)) => (
             Some(path.to_string_lossy().to_string()),
@@ -1279,8 +1281,43 @@ async fn stop_recording_for_session<R: Runtime>(
         meeting_name_str.is_some()
     );
 
-    // Database save removed - frontend will handle this after receiving all transcripts
-    info!("ℹ️ Skipping database save in Rust - frontend will save after all transcripts received");
+    let saved_meeting_id: Option<String> = if !had_live_transcription && folder_path_str.is_some() {
+        if let Some(state) = app.try_state::<crate::state::AppState>() {
+            let effective_title = meeting_name_str
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("新会议");
+            match crate::database::repositories::transcript::TranscriptsRepository::save_transcript(
+                state.db_manager.pool(),
+                effective_title,
+                &[],
+                folder_path_str.clone(),
+            )
+            .await
+            {
+                Ok(id) => {
+                    info!(
+                        "✅ Persisted audio-only meeting to database on stop: {}",
+                        id
+                    );
+                    Some(id)
+                }
+                Err(error) => {
+                    warn!(
+                        "⚠️ Failed to persist audio-only meeting in Rust (frontend will retry): {}",
+                        error
+                    );
+                    None
+                }
+            }
+        } else {
+            info!("ℹ️ AppState unavailable during stop; deferring meeting save to frontend");
+            None
+        }
+    } else {
+        info!("ℹ️ Deferring database save to frontend after live transcripts flush");
+        None
+    };
 
     // Step 5: Complete shutdown
     let _ = app.emit(
@@ -1292,7 +1329,7 @@ async fn stop_recording_for_session<R: Runtime>(
         }),
     );
 
-    // Emit final stop event with folder_path and meeting_name for frontend to save
+    // Emit final stop event with folder_path, meeting_name, and optional persisted meeting_id
     app.emit(
         "recording-stopped",
         serde_json::json!({
@@ -1303,7 +1340,8 @@ async fn stop_recording_for_session<R: Runtime>(
             },
             "folder_path": folder_path_str,
             "meeting_name": meeting_name_str,
-            "live_transcription": had_live_transcription
+            "live_transcription": had_live_transcription,
+            "meeting_id": saved_meeting_id
         }),
     )
     .map_err(|e| e.to_string())?;

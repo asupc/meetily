@@ -303,7 +303,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                     ? '点击继续以恢复录音'
                                     : liveTranscription
                                         ? '说话即可看到实时转录'
-                                        : '录音结束并保存后将自动转录'}
+                                        : '录音结束后将保存到会议笔记'}
                             </p>
                         </>
                     ) : (

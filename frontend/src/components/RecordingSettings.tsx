@@ -68,6 +68,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
+  const [autoTranscribeAfterRecording, setAutoTranscribeAfterRecording] = useState(true);
+  const [savingAutoTranscribe, setSavingAutoTranscribe] = useState(false);
   const [announcements, setAnnouncements] = useState<Record<AnnouncementKey, boolean> | null>(null);
   const [savingAnnouncement, setSavingAnnouncement] = useState(false);
   const [isChoosingFolder, setIsChoosingFolder] = useState(false);
@@ -104,12 +106,14 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       try {
         const { Store } = await import('@tauri-apps/plugin-store');
         const store = await Store.load('preferences.json');
-        const show = await store.get<boolean>('show_recording_notification') ?? true;
-        setShowRecordingNotification(show);
-        const [start, end] = await Promise.all([
+        const [show, autoTranscribe, start, end] = await Promise.all([
+          store.get<boolean>('show_recording_notification'),
+          store.get<boolean>('auto_transcribe_after_recording'),
           store.get<boolean>('announce_recording_start'),
           store.get<boolean>('announce_recording_end'),
         ]);
+        setShowRecordingNotification(show ?? true);
+        setAutoTranscribeAfterRecording(autoTranscribe !== false);
         setAnnouncements({ announce_recording_start: start !== false, announce_recording_end: end !== false });
       } catch (error) {
         console.error('Failed to load recording feedback preferences:', error);
@@ -122,6 +126,30 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     const newPreferences = { ...preferences, auto_save: enabled };
     setPreferences(newPreferences);
     await savePreferences(newPreferences);
+  };
+
+  const handleAutoTranscribeToggle = async (enabled: boolean) => {
+    setSavingAutoTranscribe(true);
+    try {
+      const { Store } = await import('@tauri-apps/plugin-store');
+      const store = await Store.load('preferences.json');
+      const previous = await store.get<boolean>('auto_transcribe_after_recording');
+      await store.set('auto_transcribe_after_recording', enabled);
+      try {
+        await store.save();
+      } catch (error) {
+        if (previous === undefined) await store.delete('auto_transcribe_after_recording');
+        else await store.set('auto_transcribe_after_recording', previous);
+        throw error;
+      }
+      setAutoTranscribeAfterRecording(enabled);
+      toast.success('偏好已保存');
+    } catch (error) {
+      console.error('Failed to save auto transcribe preference:', error);
+      toast.error('保存偏好失败');
+    } finally {
+      setSavingAutoTranscribe(false);
+    }
   };
 
   const handleDeviceChange = async (devices: SelectedDevices) => {
@@ -295,7 +323,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-foreground">保存录音文件</div>
               <div className="text-xs text-muted-foreground mt-0.5">
-                录音期间不实时转录，结束后保存混合音频并自动转录
+                录音期间不实时转录，结束后自动保存混合音频并出现在会议笔记中
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
@@ -310,9 +338,29 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
             </div>
           </div>
 
-          {/* Folder Location - Only shown when auto_save is enabled */}
+          {/* Folder Location & Post-Recording Auto Transcribe - Only shown when auto_save is enabled */}
           {preferences.auto_save && (
             <div className="space-y-3">
+              {/* Auto Transcribe After Recording Toggle */}
+              <div className="flex items-center justify-between gap-4 p-4 border border-border rounded-lg bg-muted/50">
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-foreground">录音结束后自动转录</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
+                    关闭后仅保存录音文件到会议笔记，可在会议详情中随时播放或手动选择模型转录
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className={`text-xs font-medium ${autoTranscribeAfterRecording ? 'text-blue-600 dark:text-blue-400' : 'text-muted-foreground'}`}>
+                    {autoTranscribeAfterRecording ? '已开启' : '已关闭'}
+                  </span>
+                  <Switch
+                    checked={autoTranscribeAfterRecording}
+                    onCheckedChange={enabled => void handleAutoTranscribeToggle(enabled)}
+                    disabled={savingAutoTranscribe}
+                  />
+                </div>
+              </div>
+
               <div className="p-4 border border-border rounded-lg bg-muted/70">
                 <div className="text-sm font-medium text-foreground mb-2">保存位置</div>
                 <div className="text-xs text-muted-foreground mb-3 break-all font-mono bg-background/70 dark:bg-background/60 border border-border/80 rounded-md px-3 py-2">

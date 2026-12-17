@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
@@ -24,6 +24,31 @@ interface UseRecordingStopReturn {
   setIsStopping: (value: boolean) => void;
 }
 
+const LAST_RECORDING_STORAGE_KEYS = [
+  'last_recording_folder_path',
+  'last_recording_meeting_name',
+  'last_recording_live_transcription',
+  'last_recording_meeting_id',
+] as const;
+
+function clearLastRecordingSessionStorage() {
+  for (const key of LAST_RECORDING_STORAGE_KEYS) {
+    sessionStorage.removeItem(key);
+  }
+}
+
+async function shouldAutoTranscribeAfterRecording(): Promise<boolean> {
+  try {
+    const { Store } = await import('@tauri-apps/plugin-store');
+    const store = await Store.load('preferences.json');
+    const value = await store.get<boolean>('auto_transcribe_after_recording');
+    return value !== false;
+  } catch (error) {
+    console.warn('Failed to read auto_transcribe_after_recording preference, defaulting to true:', error);
+    return true;
+  }
+}
+
 /**
  * Custom hook for managing recording stop lifecycle.
  * Handles the complex stop sequence: transcription wait → buffer flush → SQLite save → navigation.
@@ -31,7 +56,8 @@ interface UseRecordingStopReturn {
  * Features:
  * - Transcription completion polling (60s max, 500ms interval)
  * - Transcript buffer flush coordination
- * - SQLite meeting save with folder_path from sessionStorage
+ * - SQLite meeting save (or reuse of backend-persisted meeting_id for audio-only recordings)
+ * - Immediate sidebar refresh before optional offline transcription
  * - Auto-navigation to meeting details
  * - Toast notifications for success/error
  * - Window exposure for Rust callbacks
@@ -71,27 +97,38 @@ export function useRecordingStop(
   // Guard to prevent duplicate/concurrent stop calls (e.g., from UI and tray simultaneously)
   const stopInProgressRef = useRef(false);
 
-  // Promise to track recording-stopped event data (fixes race condition with recording-stop-complete)
+  // Promise to track recording-stopped event data (fixes race condition with stop_recording / recording-stop-complete)
   const recordingStoppedDataRef = useRef<Promise<void> | null>(null);
+  const stoppedPayloadReceivedRef = useRef(false);
+  const stoppedPayloadWaiterRef = useRef<(() => void) | null>(null);
 
-  // Set up recording-stopped listener for meeting navigation
+  // Set up recording-started and recording-stopped listeners
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
+    let unlistenStarted: (() => void) | undefined;
+    let unlistenStopped: (() => void) | undefined;
+    let disposed = false;
 
-    const setupRecordingStoppedListener = async () => {
+    const setupRecordingListeners = async () => {
       try {
-        console.log('Setting up recording-stopped listener for navigation...');
-        unlistenFn = await listen<{
+        console.log('Setting up recording lifecycle listeners for stop handling...');
+        const startedFn = await listen('recording-started', () => {
+          clearLastRecordingSessionStorage();
+          recordingStoppedDataRef.current = null;
+          stoppedPayloadReceivedRef.current = false;
+        });
+
+        const stoppedFn = await listen<{
           message: string;
           folder_path?: string;
           meeting_name?: string;
           live_transcription?: boolean;
+          meeting_id?: string | null;
         }>('recording-stopped', async (event) => {
           // Create promise that resolves when sessionStorage is set (prevents race condition)
           recordingStoppedDataRef.current = (async () => {
-            const { folder_path, meeting_name, live_transcription } = event.payload;
+            const { folder_path, meeting_name, live_transcription, meeting_id } = event.payload;
 
-            // Store folder_path and meeting_name for later use in handleRecordingStop
+            // Store folder_path, meeting_name, live_transcription, and backend-persisted meeting_id
             if (folder_path) {
               sessionStorage.setItem('last_recording_folder_path', folder_path);
             } else {
@@ -99,42 +136,91 @@ export function useRecordingStop(
             }
             if (meeting_name) {
               sessionStorage.setItem('last_recording_meeting_name', meeting_name);
+            } else {
+              sessionStorage.removeItem('last_recording_meeting_name');
             }
             if (typeof live_transcription === 'boolean') {
               sessionStorage.setItem('last_recording_live_transcription', String(live_transcription));
             } else {
               sessionStorage.removeItem('last_recording_live_transcription');
             }
-          })();
+            if (meeting_id) {
+              sessionStorage.setItem('last_recording_meeting_id', meeting_id);
+            } else {
+              sessionStorage.removeItem('last_recording_meeting_id');
+            }
 
+            stoppedPayloadReceivedRef.current = true;
+            if (stoppedPayloadWaiterRef.current) {
+              const resolve = stoppedPayloadWaiterRef.current;
+              stoppedPayloadWaiterRef.current = null;
+              resolve();
+            }
+          })();
         });
-        console.log('Recording stopped listener setup complete');
+
+        if (disposed) {
+          startedFn();
+          stoppedFn();
+        } else {
+          unlistenStarted = startedFn;
+          unlistenStopped = stoppedFn;
+          console.log('Recording stopped listener setup complete');
+        }
       } catch (error) {
         console.error('Failed to setup recording stopped listener:', error);
       }
     };
 
-    setupRecordingStoppedListener();
+    setupRecordingListeners();
 
     return () => {
+      disposed = true;
       console.log('Cleaning up recording stopped listener...');
-      if (unlistenFn) {
-        unlistenFn();
+      unlistenStarted?.();
+      unlistenStopped?.();
+      if (stoppedPayloadWaiterRef.current) {
+        const resolve = stoppedPayloadWaiterRef.current;
+        stoppedPayloadWaiterRef.current = null;
+        resolve();
       }
     };
   }, [router]);
 
   // Main recording stop handler
   const handleRecordingStop = useCallback(async (isCallApi: boolean) => {
-    if (recordingStoppedDataRef.current) {
-      await recordingStoppedDataRef.current;
-    }
-
     // Guard: prevent duplicate/concurrent stop calls
     if (stopInProgressRef.current) {
       return;
     }
     stopInProgressRef.current = true;
+
+    // Wait for recording-stopped event payload if stop_recording resolved slightly ahead of the event
+    if (recordingStoppedDataRef.current) {
+      await recordingStoppedDataRef.current;
+    } else if (
+      !stoppedPayloadReceivedRef.current &&
+      sessionStorage.getItem('last_recording_meeting_id') === null &&
+      sessionStorage.getItem('last_recording_folder_path') === null &&
+      sessionStorage.getItem('last_recording_live_transcription') === null
+    ) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          if (stoppedPayloadWaiterRef.current === done) {
+            stoppedPayloadWaiterRef.current = null;
+          }
+          resolve();
+        }, 1500);
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        stoppedPayloadWaiterRef.current = done;
+      });
+      if (recordingStoppedDataRef.current) {
+        await recordingStoppedDataRef.current;
+      }
+    }
 
     // Set status to STOPPING immediately
     setStatus(RecordingStatus.STOPPING);
@@ -242,38 +328,38 @@ export function useRecordingStop(
         flushBuffer();
       }
 
-      // Save to SQLite
-      // NOTE: enabled to save COMPLETE transcripts after frontend receives all updates
-      // This ensures user sees all transcripts streaming in before database save
+      // Save to SQLite (or reuse meeting_id already persisted by backend for audio-only recordings)
       if (isCallApi && transcriptionComplete == true) {
-
         setStatus(RecordingStatus.SAVING, '正在将会议保存到数据库…');
 
         // Get fresh transcript state (ALL transcripts including late ones)
         const freshTranscripts = [...transcriptsRef.current];
 
-        // Get folder_path and meeting_name from recording-stopped event
+        // Get folder_path, meeting_name, and optional backend-persisted meeting_id from recording-stopped event
         const folderPath = sessionStorage.getItem('last_recording_folder_path');
         const savedMeetingName = sessionStorage.getItem('last_recording_meeting_name');
+        const persistedMeetingId = sessionStorage.getItem('last_recording_meeting_id');
+        const effectiveTitle = savedMeetingName || meetingTitle || '新会议';
 
-        console.log('💾 Saving COMPLETE transcripts to database...', {
+        console.log('💾 Finalizing meeting persistence...', {
+          persisted_meeting_id: persistedMeetingId,
           transcript_count: freshTranscripts.length,
-          meeting_name: savedMeetingName || meetingTitle,
+          meeting_name: effectiveTitle,
           folder_path: folderPath,
-          sample_text: freshTranscripts.length > 0 ? freshTranscripts[0].text.substring(0, 50) + '...' : 'none',
-          last_transcript: freshTranscripts.length > 0 ? freshTranscripts[freshTranscripts.length - 1].text.substring(0, 30) + '...' : 'none',
         });
 
         try {
-          const responseData = await storageService.saveMeeting(
-            savedMeetingName || meetingTitle || '新会议',  // PREFER savedMeetingName (backend source)
-            freshTranscripts,
-            folderPath
-          );
-
-          const meetingId = responseData.meeting_id;
+          let meetingId = persistedMeetingId;
           if (!meetingId) {
-            console.error('No meeting_id in response:', responseData);
+            const responseData = await storageService.saveMeeting(
+              effectiveTitle,
+              freshTranscripts,
+              folderPath
+            );
+            meetingId = responseData.meeting_id;
+          }
+
+          if (!meetingId) {
             throw new Error('保存操作未返回会议 ID');
           }
 
@@ -291,26 +377,35 @@ export function useRecordingStop(
           await markMeetingAsSaved();
 
           // Clean up session storage
-          sessionStorage.removeItem('last_recording_folder_path');
-          sessionStorage.removeItem('last_recording_meeting_name');
-          sessionStorage.removeItem('last_recording_live_transcription');
-          // Clean up IndexedDB meeting ID (redundant with markMeetingAsSaved cleanup, but ensures cleanup)
+          clearLastRecordingSessionStorage();
+          stoppedPayloadReceivedRef.current = false;
+          recordingStoppedDataRef.current = null;
           sessionStorage.removeItem('indexeddb_current_meeting_id');
 
+          // Immediately refresh sidebar meetings list BEFORE any optional offline transcription
+          // so the recording appears in "会议笔记" right away.
+          await refetchMeetings();
+          setCurrentMeeting({ id: meetingId, title: effectiveTitle });
+
           let transcriptCount = freshTranscripts.length;
+          let autoTranscribeAfterRecording = false;
           if (!wasLiveTranscription) {
-            setStatus(RecordingStatus.PROCESSING_TRANSCRIPTS, '录音已保存，正在转录…');
-            try {
-              if (!folderPath) throw new Error('未找到本次录音的保存目录。');
-              const result = await invoke<{ segments_count: number }>('transcribe_saved_recording', {
-                meetingId,
-                meetingFolderPath: folderPath,
-              });
-              transcriptCount = result.segments_count;
-            } catch (error) {
-              toast.warning('自动转录未完成', {
-                description: `会议已保存。${error instanceof Error ? error.message : String(error)}`,
-              });
+            autoTranscribeAfterRecording = await shouldAutoTranscribeAfterRecording();
+            if (autoTranscribeAfterRecording) {
+              setStatus(RecordingStatus.PROCESSING_TRANSCRIPTS, '录音已保存，正在转录…');
+              try {
+                if (!folderPath) throw new Error('未找到本次录音的保存目录。');
+                const result = await invoke<{ segments_count: number }>('transcribe_saved_recording', {
+                  meetingId,
+                  meetingFolderPath: folderPath,
+                });
+                transcriptCount = result.segments_count;
+              } catch (error) {
+                toast.warning('自动转录未完成', {
+                  description: `会议已保存。${error instanceof Error ? error.message : String(error)}`,
+                });
+              }
+              await refetchMeetings();
             }
           } else {
             // 批量转录完成后会自行触发说话人识别。
@@ -319,8 +414,6 @@ export function useRecordingStop(
             });
           }
 
-          // Refetch meetings and set current meeting
-          await refetchMeetings();
           let transcriptTexts = freshTranscripts.map(t => t.text);
 
           try {
@@ -337,7 +430,7 @@ export function useRecordingStop(
             }
           } catch (error) {
             console.warn('Could not fetch meeting details, using ID only:', error);
-            setCurrentMeeting({ id: meetingId, title: savedMeetingName || meetingTitle || '新会议' });
+            setCurrentMeeting({ id: meetingId, title: effectiveTitle });
           }
 
           if (shouldDetectSummaryLanguage && transcriptTexts.length > 0) {
@@ -355,10 +448,14 @@ export function useRecordingStop(
           setStatus(RecordingStatus.COMPLETED);
 
           // Show success toast with navigation option
+          const toastDescription = transcriptCount > 0
+            ? `已保存 ${transcriptCount} 条转录。`
+            : (!wasLiveTranscription && !autoTranscribeAfterRecording)
+              ? '录音文件已保存到会议笔记，进入会议详情后可播放或选择模型转录。'
+              : '本次会议没有生成转录。';
+
           toast.success('录音已保存！', {
-            description: transcriptCount > 0
-              ? `已保存 ${transcriptCount} 条转录。`
-              : '本次会议没有生成转录。',
+            description: toastDescription,
             action: {
               label: '查看会议',
               onClick: () => {
@@ -371,7 +468,7 @@ export function useRecordingStop(
           // Auto-navigate after a short delay
           setTimeout(() => {
             router.push(`/meeting-details?id=${meetingId}`);
-            clearTranscripts()
+            clearTranscripts();
 
             // Reset to IDLE after navigation
             setStatus(RecordingStatus.IDLE);
