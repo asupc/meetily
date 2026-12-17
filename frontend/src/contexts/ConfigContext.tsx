@@ -74,10 +74,6 @@ interface ConfigContextType {
   modelOptions: Record<ModelConfig['provider'], string[]>;
   error: string;
 
-  // Summary configuration
-  isAutoSummary: boolean;
-  toggleIsAutoSummary: (checked: boolean) => void;
-
   // Provider-specific API keys
   providerApiKeys: {
     claude: string | null;
@@ -157,15 +153,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       return saved !== null ? saved === 'true' : true;
     }
     return true;
-  });
-
-  // Summary configs
-  const [isAutoSummary, setisAutoSummary] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('isAutoSummary');
-      return saved !== null ? saved === 'true' : false
-    }
-    return false;
   });
 
   // Beta features state (localStorage)
@@ -390,13 +377,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     window.dispatchEvent(new CustomEvent('confidenceIndicatorChanged', { detail: checked }));
   }, []);
 
-  const toggleIsAutoSummary = useCallback((checked: boolean) => {
-    setisAutoSummary(checked);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('isAutoSummary', checked.toString());
-    }
-  }, [])
-
   // Toggle beta feature with localStorage persistence
   const toggleBetaFeature = useCallback((featureKey: BetaFeatureKey, enabled: boolean) => {
     setBetaFeatures(prev => {
@@ -488,8 +468,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     modelConfig,
     setModelConfig,
     isModelConfigLoading,
-    isAutoSummary,
-    toggleIsAutoSummary,
     providerApiKeys,
     updateProviderApiKey,
     transcriptModelConfig,
@@ -513,8 +491,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   }), [
     modelConfig,
     isModelConfigLoading,
-    isAutoSummary,
-    toggleIsAutoSummary,
     providerApiKeys,
     updateProviderApiKey,
     transcriptModelConfig,

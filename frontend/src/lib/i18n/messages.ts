@@ -216,7 +216,6 @@ export const zhCN = {
   'settings.cannotChangeWhileRecording': '录音进行中，无法更改录音目录',
   'settings.defaultFolder': '默认目录',
   'settings.fileFormat': '文件格式',
-  'settings.autoSummary': '自动生成摘要',
   'settings.summaryModelConfig': '摘要模型配置',
   'settings.betaFeatures': '测试功能',
   'settings.betaNote': '测试功能可能不稳定，仅供尝鲜。',

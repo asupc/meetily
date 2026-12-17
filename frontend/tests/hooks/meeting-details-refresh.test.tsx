@@ -17,12 +17,14 @@ afterAll(() => {
 });
 
 let selectedMeeting = 'meeting-a';
+let fromRecording = false;
 mock.module('next/navigation', () => ({
   usePathname: () => '/meeting-details', useRouter: () => ({}),
-  useSearchParams: () => new URLSearchParams({ id: selectedMeeting }),
+  useSearchParams: () => new URLSearchParams(fromRecording ? { id: selectedMeeting, source: 'recording' } : { id: selectedMeeting }),
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
-mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary: false }) }));
+// Simulate an upgrade from a version with auto-summary enabled.
+mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary: true }) }));
 const notify = mock(() => {});
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
 mock.module('../../src/lib/summary-language-preferences', () => ({
@@ -43,6 +45,9 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'api_get_summary') return { ...savedSummary, meeting_id: args!.meetingId };
   if (command === 'api_get_meeting_metadata') return readMetadata(args!.meetingId as string);
   if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string);
+  if (command === 'api_get_model_config') return { model: 'test' };
+  if (command === 'get_ollama_models') return ['test'];
+  if (command === 'api_get_meeting_notes') return null;
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
@@ -82,6 +87,7 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   selectedMeeting = 'meeting-a';
+  fromRecording = false;
   readMetadata = async id => metadata(id);
   readTranscripts = async () => transcriptPage;
   savedSummary = { meeting_id: selectedMeeting, status: 'pending', start: 'attempt-a', end: null, data: null, error: null, meetingName: 'Meeting A' };
@@ -118,6 +124,21 @@ function deferMetadata() {
   readMetadata = () => new Promise(done => { resolve = done; });
   return async () => { await act(async () => { resolve(metadata(selectedMeeting)); }); };
 }
+
+test('a meeting opened after recording waits for a manual summary request', async () => {
+  fromRecording = true;
+  savedSummary = { ...savedSummary, status: 'idle', start: null };
+
+  await show();
+
+  expect(summaryState.summaryStatus).toBe('idle');
+  expect(invoke.mock.calls.map(([command]) => command)).not.toContain('api_get_model_config');
+  expect(invoke.mock.calls.map(([command]) => command)).not.toContain('api_process_transcript');
+
+  await act(async () => { await summaryState.handleGenerateSummary(); });
+
+  expect(invoke.mock.calls.filter(([command]) => command === 'api_process_transcript')).toHaveLength(1);
+});
 
 describe('meeting route transcript refresh', () => {
   test('navigation waits for the new meeting first transcript page before mounting its view', async () => {

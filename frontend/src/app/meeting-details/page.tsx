@@ -6,10 +6,8 @@ import PageContent from "./page-content";
 import { useRouter, useSearchParams } from "next/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { LoaderIcon } from "lucide-react";
-import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
-import { shouldAutoGenerateSummary } from "@/lib/auto-summary";
 
 interface MeetingDetailsResponse {
   id: string;
@@ -23,17 +21,13 @@ interface MeetingDetailsResponse {
 function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
-  const source = searchParams.get('source'); // Check if navigated from recording
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
-  const { isAutoSummary } = useConfig(); // Get auto-summary toggle state
   const router = useRouter();
   const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
   const [summaryResponse, setSummaryResponse] = useState<SummaryProcessResponse | null>(null);
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [shouldAutoGenerate, setShouldAutoGenerate] = useState<boolean>(false);
-  const [hasCheckedAutoGen, setHasCheckedAutoGen] = useState<boolean>(false);
 
   // Use pagination hook for efficient transcript loading
   const {
@@ -49,42 +43,6 @@ function MeetingDetailsContent() {
     refetch,
     error: transcriptError,
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
-
-  // Set up auto-generation. It is opt-in: only when the user enabled the
-  // setting AND they arrived from the recording flow. Never mutate the user's
-  // saved model configuration here.
-  const setupAutoGeneration = useCallback(async () => {
-    if (hasCheckedAutoGen) return; // Only check once
-
-    const fromRecording = source === 'recording';
-    if (!isAutoSummary || !fromRecording) {
-      console.log('Auto-summary disabled or not from recording; skipping');
-      setHasCheckedAutoGen(true);
-      return;
-    }
-
-    try {
-      const currentConfig = await invoke('api_get_model_config') as { model?: string | null } | null;
-      const hasModel = Boolean(currentConfig?.model);
-      if (!hasModel) {
-        // Do not silently pick a model; the user must configure one.
-        console.log('⚠️ Auto-summary enabled but no model configured');
-      }
-      setShouldAutoGenerate(
-        shouldAutoGenerateSummary({
-          fromRecording,
-          isAutoSummary,
-          hasModel,
-          hasTranscripts: true,
-          summaryStatus: 'idle',
-        })
-      );
-    } catch (error) {
-      console.error('❌ Failed to setup auto-generation:', error);
-    }
-
-    setHasCheckedAutoGen(true);
-  }, [hasCheckedAutoGen, source, isAutoSummary]);
 
   // Sync meeting metadata from pagination hook to meeting details state
   useEffect(() => {
@@ -137,9 +95,6 @@ function MeetingDetailsContent() {
     setSummaryResponse(null);
     setError(null);
     setIsLoading(true);
-    // Reset auto-generation state to allow new meeting to be checked
-    setHasCheckedAutoGen(false);
-    setShouldAutoGenerate(false);
   }, [meetingId]);
 
   useEffect(() => {
@@ -189,31 +144,6 @@ function MeetingDetailsContent() {
     return () => { cancelled = true; };
   }, [meetingId]);
 
-  // Auto-generation check: runs when meeting is loaded with no summary
-  useEffect(() => {
-    const checkAutoGen = async () => {
-      // Only auto-generate if:
-      // 1. We have meeting details
-      // 2. No summary exists
-      // 3. Meeting has transcripts
-      // 4. Haven't checked yet
-      if (
-        meetingDetails &&
-        !isLoading &&
-        summaryResponse?.status === 'idle' &&
-        meetingSummary === null &&
-        meetingDetails.transcripts &&
-        meetingDetails.transcripts.length > 0 &&
-        !hasCheckedAutoGen
-      ) {
-        console.log('No summary found, checking for auto-generation...');
-        await setupAutoGeneration();
-      }
-    };
-
-    checkAutoGen();
-  }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration]);
-
   if (error) {
     return (
       <div className="flex items-center justify-center h-screen">
@@ -242,8 +172,6 @@ function MeetingDetailsContent() {
     initialSummary={summaryResponse}
     meeting={meetingDetails}
     summaryData={meetingSummary}
-    shouldAutoGenerate={shouldAutoGenerate}
-    onAutoGenerateComplete={() => setShouldAutoGenerate(false)}
     onMeetingUpdated={async () => {
       // Refetch meeting details to get updated title from backend
       await fetchMeetingDetails();

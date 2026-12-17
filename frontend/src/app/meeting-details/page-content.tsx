@@ -36,8 +36,6 @@ export default function PageContent({
   meeting,
   summaryData,
   initialSummary,
-  shouldAutoGenerate = false,
-  onAutoGenerateComplete,
   onMeetingUpdated,
   onRefetchTranscripts,
   // Pagination props for efficient transcript loading
@@ -51,8 +49,6 @@ export default function PageContent({
   meeting: any;
   summaryData: MeetingSummary | null;
   initialSummary: SummaryProcessResponse | null;
-  shouldAutoGenerate?: boolean;
-  onAutoGenerateComplete?: () => void;
   onMeetingUpdated?: () => Promise<void>;
   onRefetchTranscripts?: () => Promise<void>;
   // Pagination props
@@ -141,27 +137,19 @@ export default function PageContent({
   const openModelSettingsRef = useRef<(() => void) | null>(null);
   const autoSwitchedSummaryMeetingIdsRef = useRef(new Set<string>());
   const manuallySelectedTabMeetingIdsRef = useRef(new Set<string>());
-  const autoGenerationStartedMeetingIdRef = useRef<string | null>(null);
 
   // Summary context (topics / participants / background / references)
   const [summaryContext, setSummaryContext] = useState<SummaryContext>(EMPTY_SUMMARY_CONTEXT);
-  const [summaryContextLoaded, setSummaryContextLoaded] = useState(false);
   const [contextDialogOpen, setContextDialogOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    setSummaryContextLoaded(false);
     readSummaryContext(meeting.id)
       .then((context) => {
         if (cancelled) return;
         setSummaryContext(context);
       })
-      .catch((error) => console.warn('Failed to load summary context:', error))
-      .finally(() => {
-        // Gate auto-generation on the saved context so reference files and
-        // topics are not silently dropped when loading is slower than the check.
-        if (!cancelled) setSummaryContextLoaded(true);
-      });
+      .catch((error) => console.warn('Failed to load summary context:', error));
     return () => {
       cancelled = true;
     };
@@ -302,38 +290,6 @@ export default function PageContent({
       setActiveTab('summary');
     }
   }, [meeting.id, meetingData.aiSummary, summaryGeneration.summaryStatus]);
-
-  // Auto-generate only after the model configuration has settled.
-  useEffect(() => {
-    if (
-      !shouldAutoGenerate
-      || !summaryContextLoaded
-      || summaryGeneration.summaryStatus !== 'idle'
-      || isModelConfigLoading
-      || meetingData.transcripts.length === 0
-      || autoGenerationStartedMeetingIdRef.current === meeting.id
-    ) {
-      return;
-    }
-
-    autoGenerationStartedMeetingIdRef.current = meeting.id;
-    console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
-    onAutoGenerateComplete?.();
-    // Auto-generation reuses the saved meeting context; it never prompts.
-    void handleGenerateWithContext(summaryContext);
-  }, [
-    shouldAutoGenerate,
-    meeting.id,
-    meetingData.transcripts.length,
-    isModelConfigLoading,
-    modelConfig.provider,
-    modelConfig.model,
-    summaryContext,
-    summaryContextLoaded,
-    handleGenerateWithContext,
-    summaryGeneration.summaryStatus,
-    onAutoGenerateComplete,
-  ]);
 
   const audioPlayerRef = useRef<AudioPlayerHandle>(null);
 
