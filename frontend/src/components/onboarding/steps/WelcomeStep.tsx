@@ -2,11 +2,8 @@ import React from 'react';
 import { Lock, Sparkles, Cpu } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingContainer } from '../OnboardingContainer';
-import { useOnboarding } from '@/contexts/OnboardingContext';
 
-export function WelcomeStep() {
-  const { goNext } = useOnboarding();
-
+export function WelcomeStep({ onContinue, disabled }: { onContinue: () => void; disabled: boolean }) {
   const features = [
     {
       icon: Lock,
@@ -18,16 +15,14 @@ export function WelcomeStep() {
     },
     {
       icon: Cpu,
-      title: '离线可用，无需云端',
+      title: '支持离线转录与摘要',
     },
   ];
 
   return (
     <OnboardingContainer
       title="欢迎使用 Meetily"
-      description="录音、转录、摘要，全部在你的设备上完成。"
-      step={1}
-      hideProgress={true}
+      description="录制会议、转录音频和生成摘要。"
     >
       <div className="flex flex-col items-center space-y-10">
         {/* Divider */}
@@ -53,12 +48,12 @@ export function WelcomeStep() {
         {/* CTA Section */}
         <div className="w-full max-w-xs space-y-3">
           <Button
-            onClick={goNext}
+            onClick={onContinue}
+            disabled={disabled}
             className="w-full h-11 bg-foreground hover:bg-foreground/90 text-background"
           >
             开始使用
           </Button>
-          <p className="text-xs text-center text-muted-foreground">只需不到 3 分钟</p>
         </div>
       </div>
     </OnboardingContainer>

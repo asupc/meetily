@@ -1,48 +1,42 @@
-import React, { useEffect } from 'react';
-import { useOnboarding } from '@/contexts/OnboardingContext';
-import {
-  WelcomeStep,
-  PermissionsStep,
-  DownloadProgressStep,
-  SetupOverviewStep,
-} from './steps';
+import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { useCompleteOnboarding } from '@/contexts/OnboardingContext';
+import { WelcomeStep, PermissionsStep } from './steps';
 
 interface OnboardingFlowProps {
   onComplete: () => void;
 }
 
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
-  const { currentStep } = useOnboarding();
-  const [isMac, setIsMac] = React.useState(false);
+  const completeOnboarding = useCompleteOnboarding();
+  const [isMac, setIsMac] = useState<boolean | null>(null);
+  const [showPermissions, setShowPermissions] = useState(false);
+  const [finishing, setFinishing] = useState(false);
 
   useEffect(() => {
-    // Check if running on macOS
-    const checkPlatform = async () => {
-      try {
-        // Dynamic import to avoid SSR issues if any
-        const { platform } = await import('@tauri-apps/plugin-os');
-        setIsMac(platform() === 'macos');
-      } catch (e) {
-        console.error('Failed to detect platform:', e);
-        // Fallback
-        setIsMac(navigator.userAgent.includes('Mac'));
-      }
-    };
-    checkPlatform();
+    import('@tauri-apps/plugin-os')
+      .then(({ platform }) => setIsMac(platform() === 'macos'))
+      .catch(() => setIsMac(navigator.userAgent.includes('Mac')));
   }, []);
 
-  // 4-Step Onboarding Flow (System-Recommended Models):
-  // Step 1: Welcome - Introduce Meetily features
-  // Step 2: Setup Overview - Database initialization + show recommended downloads
-  // Step 3: Download Progress - Download Parakeet + Summary Model (auto-selected based on platform/RAM)
-  // Step 4: Permissions - Request mic + system audio (macOS only)
+  const finish = async () => {
+    setFinishing(true);
+    try {
+      await completeOnboarding();
+      onComplete();
+    } catch (error) {
+      console.error('Failed to complete onboarding:', error);
+      toast.error('无法完成设置，请重试。');
+      setFinishing(false);
+    }
+  };
 
-  return (
-    <div className="onboarding-flow">
-      {currentStep === 1 && <WelcomeStep />}
-      {currentStep === 2 && <SetupOverviewStep />}
-      {currentStep === 3 && <DownloadProgressStep />}
-      {currentStep === 4 && isMac && <PermissionsStep />}
-    </div>
+  return showPermissions ? (
+    <PermissionsStep onFinish={finish} finishing={finishing} />
+  ) : (
+    <WelcomeStep
+      disabled={isMac === null || finishing}
+      onContinue={() => isMac ? setShowPermissions(true) : void finish()}
+    />
   );
 }

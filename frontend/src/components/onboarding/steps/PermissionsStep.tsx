@@ -1,29 +1,21 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Mic, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { PermissionRow } from '../shared';
-import { useOnboarding } from '@/contexts/OnboardingContext';
+import type { OnboardingPermissions, PermissionStatus } from '@/types/onboarding';
 
-export function PermissionsStep() {
-  const { setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
+export function PermissionsStep({ onFinish, finishing }: { onFinish: () => void; finishing: boolean }) {
+  const [permissions, setPermissions] = useState<OnboardingPermissions>({
+    microphone: 'not_determined',
+    systemAudio: 'not_determined',
+  });
   const [isPending, setIsPending] = useState(false);
 
-  // Check permissions - only logs current state, doesn't auto-authorize
-  // Actual permission checks are done via explicit user actions (clicking Enable)
-  const checkPermissions = useCallback(async () => {
-    console.log('[PermissionsStep] Current permission states:');
-    console.log(`  - Microphone: ${permissions.microphone}`);
-    console.log(`  - System Audio: ${permissions.systemAudio}`);
-    // Don't auto-set permissions based on device availability
-    // Permissions should only be set after explicit user action via Enable button
-  }, [permissions.microphone, permissions.systemAudio]);
-
-  // Check permissions on mount
-  useEffect(() => {
-    checkPermissions();
-  }, [checkPermissions]);
+  const setPermissionStatus = (permission: keyof OnboardingPermissions, status: PermissionStatus) => {
+    setPermissions(previous => ({ ...previous, [permission]: status }));
+  };
 
   // Request microphone permission
   const handleMicrophoneAction = async () => {
@@ -93,20 +85,6 @@ export function PermissionsStep() {
     }
   };
 
-  const handleFinish = async () => {
-    try {
-      await completeOnboarding();
-      window.location.reload();
-    } catch (error) {
-      console.error('Failed to complete onboarding:', error);
-    }
-  };
-
-  const handleSkip = async () => {
-    setPermissionsSkipped(true);
-    await handleFinish();
-  };
-
   const allPermissionsGranted =
     permissions.microphone === 'authorized' &&
     permissions.systemAudio === 'authorized';
@@ -115,10 +93,6 @@ export function PermissionsStep() {
     <OnboardingContainer
       title="授予权限"
       description="Meetily 需要访问麦克风和系统音频才能录制会议"
-      step={4}
-      hideProgress={true}
-      showNavigation={allPermissionsGranted}
-      canGoNext={allPermissionsGranted}
     >
       <div className="max-w-lg mx-auto space-y-6">
         {/* Permission Rows */}
@@ -129,7 +103,7 @@ export function PermissionsStep() {
             title="麦克风"
             description="用于在会议中捕获你的声音"
             status={permissions.microphone}
-            isPending={isPending}
+            isPending={isPending || finishing}
             onAction={handleMicrophoneAction}
           />
 
@@ -139,19 +113,20 @@ export function PermissionsStep() {
             title="系统音频"
             description="点击“启用”以授予音频捕获权限"
             status={permissions.systemAudio}
-            isPending={isPending}
+            isPending={isPending || finishing}
             onAction={handleSystemAudioAction}
           />
         </div>
 
         {/* Action Buttons */}
         <div className="flex flex-col gap-3 pt-4">
-          <Button onClick={handleFinish} disabled={!allPermissionsGranted} className="w-full h-11">
+          <Button onClick={onFinish} disabled={isPending || finishing || !allPermissionsGranted} className="w-full h-11">
             完成设置
           </Button>
 
           <button
-            onClick={handleSkip}
+            onClick={onFinish}
+            disabled={isPending || finishing}
             className="text-sm text-muted-foreground hover:text-foreground transition-colors"
           >
             稍后再设置
