@@ -31,6 +31,13 @@ import {
   loadTerminologyPreferences,
   saveTerminologyPreferences,
 } from '@/lib/terminology-preferences';
+import {
+  composeProofreadMeetingContext,
+  hasMeetingTerminology,
+  readMeetingTerminology,
+  readSummaryContext,
+  saveMeetingTerminology,
+} from '@/lib/meeting-notes';
 import type { ProofreadResult } from './TerminologyProofreadDialog';
 
 interface RetranscribeDialogProps {
@@ -88,6 +95,7 @@ export function RetranscribeDialog({
   const [termPrefs, setTermPrefs] = useState<TerminologyPreferences>(
     DEFAULT_TERMINOLOGY_PREFERENCES
   );
+  const [meetingContextPrompt, setMeetingContextPrompt] = useState<string>('');
 
   const isProcessing = phase !== 'idle';
 
@@ -105,10 +113,12 @@ export function RetranscribeDialog({
   const onCompleteRef = useRef(onComplete);
   const onOpenChangeRef = useRef(onOpenChange);
   const termPrefsRef = useRef(termPrefs);
+  const meetingContextRef = useRef(meetingContextPrompt);
   const phaseRef = useRef<DialogPhase>(phase);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
   useEffect(() => { onOpenChangeRef.current = onOpenChange; }, [onOpenChange]);
   useEffect(() => { termPrefsRef.current = termPrefs; }, [termPrefs]);
+  useEffect(() => { meetingContextRef.current = meetingContextPrompt; }, [meetingContextPrompt]);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
 
   // Track previous open state to only reset on closed→open transition
@@ -137,11 +147,28 @@ export function RetranscribeDialog({
       setError(null);
       setSelectedLang(selectedLanguage || 'auto');
 
-      // Fetch available models & saved terminology preferences
+      // Fetch available models, global terminology preferences & per-meeting saved info
       fetchModels();
-      loadTerminologyPreferences().then(setTermPrefs);
+      Promise.all([
+        loadTerminologyPreferences(),
+        readMeetingTerminology(meetingId).catch(() => null),
+        readSummaryContext(meetingId).catch(() => null),
+      ]).then(([globalPrefs, meetingTerm, summaryCtx]) => {
+        if (meetingTerm && hasMeetingTerminology(meetingTerm)) {
+          setTermPrefs({
+            ...globalPrefs,
+            selectedIndustries: meetingTerm.selectedIndustries,
+            customTerms: meetingTerm.customTerms,
+          });
+        } else {
+          setTermPrefs(globalPrefs);
+        }
+        setMeetingContextPrompt(
+          summaryCtx ? composeProofreadMeetingContext(summaryCtx) : ''
+        );
+      });
     }
-  }, [open, selectedLanguage, transcriptModelConfig, fetchModels, resetSelection]);
+  }, [open, meetingId, selectedLanguage, transcriptModelConfig, fetchModels, resetSelection]);
 
   // Listen for retranscription & post-transcription proofread events
   useEffect(() => {
@@ -196,9 +223,10 @@ export function RetranscribeDialog({
           const segmentsCount = event.payload.segments_count;
           const currentTermPrefs = termPrefsRef.current;
           const { industryNames, vocabulary } = buildEffectiveVocabulary(currentTermPrefs);
+          const currentMeetingContext = meetingContextRef.current.trim();
           const shouldAutoProofread =
             currentTermPrefs.autoProofreadAfterTranscription &&
-            vocabulary.length > 0 &&
+            (vocabulary.length > 0 || currentMeetingContext.length > 0) &&
             segmentsCount > 0;
 
           if (!shouldAutoProofread) {
@@ -225,6 +253,7 @@ export function RetranscribeDialog({
                 meetingId,
                 industryNames,
                 vocabulary,
+                meetingContext: currentMeetingContext || null,
               }
             );
             setPhase('idle');
@@ -299,8 +328,14 @@ export function RetranscribeDialog({
       return;
     }
 
-    // Persist user's industry & custom terms before starting transcription
-    await saveTerminologyPreferences(termPrefs);
+    // Persist user's industry & custom terms (both global defaults and this meeting's notes)
+    await Promise.all([
+      saveTerminologyPreferences(termPrefs),
+      saveMeetingTerminology(meetingId, {
+        selectedIndustries: termPrefs.selectedIndustries,
+        customTerms: termPrefs.customTerms,
+      }).catch((err) => console.warn('Failed to save per-meeting terminology:', err)),
+    ]);
 
     setPhase('transcribing');
     setError(null);
@@ -477,7 +512,12 @@ export function RetranscribeDialog({
           )}
 
           {!isProcessing && !error && availableModels.length > 0 && (
-            <div className="pt-2 border-t border-border">
+            <div className="pt-2 border-t border-border space-y-2.5">
+              {meetingContextPrompt && (
+                <div className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-1.5 text-xs text-blue-700 dark:text-blue-300">
+                  已关联本次会议录入的主题与背景信息，将一并用于术语校对。
+                </div>
+              )}
               <TerminologySelector
                 value={termPrefs}
                 onChange={setTermPrefs}

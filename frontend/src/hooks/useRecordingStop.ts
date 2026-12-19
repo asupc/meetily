@@ -12,6 +12,11 @@ import {
   applyPinnedSummaryLanguageToMeeting,
   detectAndCacheSummaryLanguage,
 } from '@/lib/summary-language-preferences';
+import {
+  clearRecordingDraft,
+  loadRecordingDraft,
+  persistRecordingDraftToMeeting,
+} from '@/lib/recording-draft';
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
@@ -339,7 +344,9 @@ export function useRecordingStop(
         const folderPath = sessionStorage.getItem('last_recording_folder_path');
         const savedMeetingName = sessionStorage.getItem('last_recording_meeting_name');
         const persistedMeetingId = sessionStorage.getItem('last_recording_meeting_id');
-        const effectiveTitle = savedMeetingName || meetingTitle || '新会议';
+        const recordingDraft = loadRecordingDraft();
+        const draftTitle = recordingDraft.title.trim();
+        const effectiveTitle = draftTitle || savedMeetingName || meetingTitle || '新会议';
 
         console.log('💾 Finalizing meeting persistence...', {
           persisted_meeting_id: persistedMeetingId,
@@ -362,6 +369,13 @@ export function useRecordingStop(
           if (!meetingId) {
             throw new Error('保存操作未返回会议 ID');
           }
+
+          // Persist any meeting info captured on the recording workbench (title, topics,
+          // participants, background, reference files, and per-meeting terminology).
+          await persistRecordingDraftToMeeting(meetingId, recordingDraft, {
+            updateTitle: Boolean(persistedMeetingId && draftTitle),
+          });
+          clearRecordingDraft();
 
           let shouldDetectSummaryLanguage = false;
           try {

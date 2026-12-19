@@ -1,4 +1,6 @@
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
+import { RecordingStatusBar } from '@/components/RecordingStatusBar';
+import { RecordingInfoCard } from '@/components/RecordingInfoCard';
 import { PermissionWarning } from '@/components/PermissionWarning';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
@@ -15,7 +17,9 @@ import { useMemo } from 'react';
  * TranscriptPanel Component
  *
  * Displays transcript content with controls for copying and language settings.
- * Uses TranscriptContext, ConfigContext, and RecordingStateContext internally.
+ * In pure audio-only recording mode (or idle before recording), provides a structured
+ * meeting context form so users can capture title, topics, participants, background,
+ * terminology, and reference files for downstream transcription and summary generation.
  */
 
 interface TranscriptPanelProps {
@@ -48,6 +52,12 @@ export function TranscriptPanel({
     })),
     [transcripts]
   );
+
+  // Show the structured meeting info editor when recording in pure audio-only mode
+  // or when idle with no live transcripts yet.
+  const showAudioOnlyInfoCard =
+    (isRecording && !liveTranscription && segments.length === 0)
+    || (!isRecording && segments.length === 0);
 
   return (
     <div ref={transcriptContainerRef} className="w-full bg-background flex flex-col overflow-y-auto custom-scrollbar">
@@ -116,20 +126,27 @@ export function TranscriptPanel({
         </div>
       )}
 
-      {/* Transcript content */}
+      {/* Main Content */}
       <div className="pb-28 pt-5 px-5">
         <div className="flex justify-center">
           <div className="w-full max-w-3xl">
-            <VirtualizedTranscriptView
-              segments={segments}
-              isRecording={isRecording}
-              isPaused={isPaused}
-              isProcessing={isProcessingStop}
-              isStopping={isStopping}
-              liveTranscription={liveTranscription}
-              enableStreaming={isRecording}
-              showConfidence={true}
-            />
+            {showAudioOnlyInfoCard ? (
+              <div className="space-y-4">
+                {isRecording && <RecordingStatusBar isPaused={isPaused} />}
+                <RecordingInfoCard isRecording={isRecording} isPaused={isPaused} />
+              </div>
+            ) : (
+              <VirtualizedTranscriptView
+                segments={segments}
+                isRecording={isRecording}
+                isPaused={isPaused}
+                isProcessing={isProcessingStop}
+                isStopping={isStopping}
+                liveTranscription={liveTranscription}
+                enableStreaming={isRecording}
+                showConfidence={true}
+              />
+            )}
           </div>
         </div>
       </div>

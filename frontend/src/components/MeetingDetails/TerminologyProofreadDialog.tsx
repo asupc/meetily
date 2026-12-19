@@ -23,6 +23,13 @@ import {
   loadTerminologyPreferences,
   saveTerminologyPreferences,
 } from '@/lib/terminology-preferences';
+import {
+  composeProofreadMeetingContext,
+  hasMeetingTerminology,
+  readMeetingTerminology,
+  readSummaryContext,
+  saveMeetingTerminology,
+} from '@/lib/meeting-notes';
 
 interface TerminologyProofreadDialogProps {
   open: boolean;
@@ -58,6 +65,7 @@ export function TerminologyProofreadDialog({
 }: TerminologyProofreadDialogProps) {
   const router = useRouter();
   const [prefs, setPrefs] = useState<TerminologyPreferences>(DEFAULT_TERMINOLOGY_PREFERENCES);
+  const [meetingContextPrompt, setMeetingContextPrompt] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState<ProofreadProgressEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,9 +88,26 @@ export function TerminologyProofreadDialog({
       setIsProcessing(false);
       setProgress(null);
       setError(null);
-      loadTerminologyPreferences().then(setPrefs);
+      Promise.all([
+        loadTerminologyPreferences(),
+        readMeetingTerminology(meetingId).catch(() => null),
+        readSummaryContext(meetingId).catch(() => null),
+      ]).then(([globalPrefs, meetingTerm, summaryCtx]) => {
+        if (meetingTerm && hasMeetingTerminology(meetingTerm)) {
+          setPrefs({
+            ...globalPrefs,
+            selectedIndustries: meetingTerm.selectedIndustries,
+            customTerms: meetingTerm.customTerms,
+          });
+        } else {
+          setPrefs(globalPrefs);
+        }
+        setMeetingContextPrompt(
+          summaryCtx ? composeProofreadMeetingContext(summaryCtx) : ''
+        );
+      });
     }
-  }, [open]);
+  }, [open, meetingId]);
 
   useEffect(() => {
     if (!open) return;
@@ -109,8 +134,9 @@ export function TerminologyProofreadDialog({
   }, [open, meetingId]);
 
   const handleStartProofread = async () => {
-    if (vocabulary.length === 0) {
-      setError('请至少选择一个行业预设或输入自定义专业术语');
+    const cleanMeetingContext = meetingContextPrompt.trim();
+    if (vocabulary.length === 0 && !cleanMeetingContext) {
+      setError('请至少选择一个行业预设、输入自定义专业术语或补充会议主题背景');
       return;
     }
 
@@ -124,14 +150,21 @@ export function TerminologyProofreadDialog({
       message: '正在准备行业词表与转录片段...',
     });
 
-    // Save preferences so subsequent transcriptions & proofreads reuse them
-    await saveTerminologyPreferences(prefs);
+    // Save preferences (both global defaults and this meeting's terminology)
+    await Promise.all([
+      saveTerminologyPreferences(prefs),
+      saveMeetingTerminology(meetingId, {
+        selectedIndustries: prefs.selectedIndustries,
+        customTerms: prefs.customTerms,
+      }).catch((err) => console.warn('Failed to save per-meeting terminology:', err)),
+    ]);
 
     try {
       const result = await invoke<ProofreadResult>('proofread_meeting_transcripts', {
         meetingId,
         industryNames,
         vocabulary,
+        meetingContext: cleanMeetingContext || null,
       });
 
       setIsProcessing(false);
@@ -220,12 +253,19 @@ export function TerminologyProofreadDialog({
 
         <div className="space-y-4 py-2">
           {!isProcessing && !error && (
-            <TerminologySelector
-              value={prefs}
-              onChange={setPrefs}
-              showAutoToggle={false}
-              compact={true}
-            />
+            <div className="space-y-2.5">
+              {meetingContextPrompt && (
+                <div className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-1.5 text-xs text-blue-700 dark:text-blue-300">
+                  已关联本次会议录入的主题与背景信息，将一并用于术语校对。
+                </div>
+              )}
+              <TerminologySelector
+                value={prefs}
+                onChange={setPrefs}
+                showAutoToggle={false}
+                compact={true}
+              />
+            </div>
           )}
 
           {isProcessing && progress && (
@@ -278,7 +318,7 @@ export function TerminologyProofreadDialog({
               <Button
                 onClick={handleStartProofread}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={vocabulary.length === 0 || transcriptCount === 0}
+                disabled={(vocabulary.length === 0 && !meetingContextPrompt.trim()) || transcriptCount === 0}
               >
                 <Sparkles className="h-4 w-4 mr-2" />
                 开始术语校对

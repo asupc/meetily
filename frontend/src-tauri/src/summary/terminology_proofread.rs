@@ -207,6 +207,7 @@ pub(crate) fn parse_proofread_updates(
 fn build_prompts(
     industry_names: &[String],
     vocabulary: &[String],
+    meeting_context: Option<&str>,
     batch: &[TranscriptRow],
 ) -> (String, String) {
     let system_prompt = r#"你是一名专业的中文及中英混合会议语音转录术语校对助手。
@@ -244,9 +245,15 @@ fn build_prompts(
     let segments_json =
         serde_json::to_string(&segments_input).unwrap_or_else(|_| "[]".to_string());
 
+    let context_block = meeting_context
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|ctx| format!("【会议主题与背景】\n{}\n\n", ctx))
+        .unwrap_or_default();
+
     let user_prompt = format!(
-        "【所属行业】\n{}\n\n【行业术语与纠错词表】\n{}\n\n【待校对转录片段（JSON 数组）】\n{}\n\n请仅输出需要修改片段的 JSON 数组：",
-        industries_line, vocab_block, segments_json
+        "{}【所属行业】\n{}\n\n【行业术语与纠错词表】\n{}\n\n【待校对转录片段（JSON 数组）】\n{}\n\n请仅输出需要修改片段的 JSON 数组：",
+        context_block, industries_line, vocab_block, segments_json
     );
 
     (system_prompt, user_prompt)
@@ -326,6 +333,7 @@ pub async fn proofread_meeting_transcripts(
     meeting_id: String,
     industry_names: Vec<String>,
     vocabulary: Vec<String>,
+    meeting_context: Option<String>,
 ) -> Result<ProofreadResult, String> {
     let meeting_id = meeting_id.trim().to_string();
     if meeting_id.is_empty() {
@@ -337,8 +345,12 @@ pub async fn proofread_meeting_transcripts(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    if clean_vocab.is_empty() {
-        return Err("请至少选择一个行业预设或输入自定义专业术语".to_string());
+    let clean_meeting_context = meeting_context
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if clean_vocab.is_empty() && clean_meeting_context.is_none() {
+        return Err("请至少选择一个行业预设、输入自定义专业术语或提供会议背景信息".to_string());
     }
 
     let clean_industries: Vec<String> = industry_names
@@ -491,7 +503,7 @@ pub async fn proofread_meeting_transcripts(
             format!("正在校对第 {}/{} 批转录片段...", current_batch, total_batches),
         );
 
-        let (system_prompt, user_prompt) = build_prompts(&clean_industries, &clean_vocab, batch);
+        let (system_prompt, user_prompt) = build_prompts(&clean_industries, &clean_vocab, clean_meeting_context.as_deref(), batch);
 
         let completion = generate_summary(
             &client,
@@ -584,6 +596,30 @@ pub async fn proofread_meeting_transcripts(
 mod tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
+
+    #[test]
+    fn test_build_prompts_includes_meeting_context_when_present() {
+        let rows = vec![TranscriptRow {
+            id: "t1".to_string(),
+            transcript: "今天讨论一下 mio 接口".to_string(),
+        }];
+        let (_, with_ctx) = build_prompts(
+            &["半导体与电子制造".to_string()],
+            &["MES".to_string(), "MIO".to_string()],
+            Some("会议主题：MES 与 MIO 系统接口梳理\n参会人：张三、李四"),
+            &rows,
+        );
+        assert!(with_ctx.contains("【会议主题与背景】"));
+        assert!(with_ctx.contains("MES 与 MIO 系统接口梳理"));
+
+        let (_, without_ctx) = build_prompts(
+            &["半导体与电子制造".to_string()],
+            &["MES".to_string()],
+            None,
+            &rows,
+        );
+        assert!(!without_ctx.contains("【会议主题与背景】"));
+    }
 
     #[test]
     fn test_build_batches_respects_limits() {
