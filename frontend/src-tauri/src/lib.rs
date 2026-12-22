@@ -954,6 +954,7 @@ pub fn run() {
             audio::retranscription::start_retranscription_command,
             audio::retranscription::cancel_retranscription_command,
             audio::retranscription::is_retranscription_in_progress_command,
+            audio::retranscription::get_retranscription_status_command,
             // Terminology proofreading commands
             summary::terminology_proofread::proofread_meeting_transcripts,
             summary::terminology_proofread::cancel_transcript_proofread_command,

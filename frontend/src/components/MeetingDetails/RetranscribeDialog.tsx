@@ -78,6 +78,17 @@ interface ProofreadProgressEvent {
 
 type DialogPhase = 'idle' | 'transcribing' | 'proofreading';
 
+function formatRetranscriptionError(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes('ERR_RETRANSCRIPTION_ALREADY_IN_PROGRESS')) {
+    return '当前已有转录任务正在后台运行，请等待其完成或先取消该任务后再试。';
+  }
+  if (trimmed === 'Retranscription cancelled' || trimmed === '重新转录已取消') {
+    return '转录已取消';
+  }
+  return trimmed;
+}
+
 export function RetranscribeDialog({
   open,
   onOpenChange,
@@ -90,6 +101,8 @@ export function RetranscribeDialog({
   const { selectedLanguage, transcriptModelConfig } = useConfig();
   const [phase, setPhase] = useState<DialogPhase>('idle');
   const [progress, setProgress] = useState<RetranscriptionProgress | null>(null);
+  const [busyOtherJob, setBusyOtherJob] = useState<RetranscriptionProgress | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
   const [termPrefs, setTermPrefs] = useState<TerminologyPreferences>(
@@ -134,8 +147,7 @@ export function RetranscribeDialog({
     return availableModels.find(m => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
 
-  // Reset state only when dialog transitions from closed to open
-  // This prevents re-initialization when config changes while dialog is already open
+  // Reset state when dialog transitions from closed to open, and attach to any active backend job
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
@@ -144,8 +156,25 @@ export function RetranscribeDialog({
       resetSelection();
       setPhase('idle');
       setProgress(null);
+      setBusyOtherJob(null);
+      setIsCancelling(false);
       setError(null);
       setSelectedLang(selectedLanguage || 'auto');
+
+      // Check if a transcription job is already running in the backend
+      invoke<RetranscriptionProgress | null>('get_retranscription_status_command')
+        .then((active) => {
+          if (!active) return;
+          if (active.meeting_id === meetingId) {
+            setPhase('transcribing');
+            setProgress(active);
+          } else {
+            setBusyOtherJob(active);
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri
+        });
 
       // Fetch available models, global terminology preferences & per-meeting saved info
       fetchModels();
@@ -182,8 +211,13 @@ export function RetranscribeDialog({
       const unlistenProgress = await listen<RetranscriptionProgress>(
         'retranscription-progress',
         (event) => {
-          if (event.payload.meeting_id === meetingId && phaseRef.current === 'transcribing') {
-            setProgress(event.payload);
+          if (event.payload.meeting_id === meetingId) {
+            if (phaseRef.current !== 'proofreading') {
+              setPhase('transcribing');
+              setProgress(event.payload);
+            }
+          } else {
+            setBusyOtherJob(event.payload);
           }
         }
       );
@@ -218,8 +252,15 @@ export function RetranscribeDialog({
       const unlistenComplete = await listen<RetranscriptionResult>(
         'retranscription-complete',
         async (event) => {
-          if (event.payload.meeting_id !== meetingId) return;
+          if (event.payload.meeting_id !== meetingId) {
+            setBusyOtherJob((prev) =>
+              prev?.meeting_id === event.payload.meeting_id ? null : prev
+            );
+            setIsCancelling(false);
+            return;
+          }
 
+          setIsCancelling(false);
           const segmentsCount = event.payload.segments_count;
           const currentTermPrefs = termPrefsRef.current;
           const { industryNames, vocabulary } = buildEffectiveVocabulary(currentTermPrefs);
@@ -300,9 +341,23 @@ export function RetranscribeDialog({
       const unlistenError = await listen<RetranscriptionError>(
         'retranscription-error',
         (event) => {
-          if (event.payload.meeting_id === meetingId) {
-            setPhase('idle');
-            setError(event.payload.error);
+          if (event.payload.meeting_id !== meetingId) {
+            setBusyOtherJob((prev) =>
+              prev?.meeting_id === event.payload.meeting_id ? null : prev
+            );
+            setIsCancelling(false);
+            return;
+          }
+
+          setPhase('idle');
+          setIsCancelling(false);
+          const formatted = formatRetranscriptionError(event.payload.error);
+          if (formatted === '转录已取消') {
+            setProgress(null);
+            toast.info('转录已取消');
+            onOpenChangeRef.current(false);
+          } else {
+            setError(formatted);
           }
         }
       );
@@ -339,7 +394,12 @@ export function RetranscribeDialog({
 
     setPhase('transcribing');
     setError(null);
-    setProgress(null);
+    setProgress({
+      meeting_id: meetingId,
+      stage: 'preparing',
+      progress_percentage: 0,
+      message: '正在准备转录任务…',
+    });
 
     try {
       const languageToSend = selectedLang === 'auto' ? null : selectedLang;
@@ -353,9 +413,21 @@ export function RetranscribeDialog({
       });
     } catch (err: unknown) {
       setPhase('idle');
-      const errorMsg =
+      const rawMsg =
         typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
-      setError(errorMsg);
+      setError(formatRetranscriptionError(rawMsg));
+    }
+  };
+
+  const handleCancelOtherJob = async () => {
+    setIsCancelling(true);
+    try {
+      await invoke('cancel_retranscription_command');
+      toast.info('已发送取消请求，等待当前片段处理完成…');
+    } catch (err) {
+      setIsCancelling(false);
+      setBusyOtherJob(null);
+      console.error('Failed to cancel other retranscription:', err);
     }
   };
 
@@ -370,34 +442,38 @@ export function RetranscribeDialog({
     }
 
     if (phase === 'transcribing') {
+      setIsCancelling(true);
       try {
         await invoke('cancel_retranscription_command');
-        setPhase('idle');
-        setProgress(null);
-        toast.info('重新转录已取消');
+        toast.info('已发送取消请求，等待当前片段处理完成…');
       } catch (err) {
         console.error('Failed to cancel retranscription:', err);
+        setPhase('idle');
+        setProgress(null);
+        setIsCancelling(false);
+        onOpenChange(false);
       }
+      return;
     }
     onOpenChange(false);
   };
 
-  // Prevent closing during processing
+  // Allow closing the dialog during transcription (background transcription continues and TranscriptPanel shows live progress)
   const handleOpenChange = (newOpen: boolean) => {
-    if (!newOpen && isProcessing) {
+    if (!newOpen && phase === 'proofreading') {
       return;
     }
     onOpenChange(newOpen);
   };
 
   const handleEscapeKeyDown = (event: KeyboardEvent) => {
-    if (isProcessing) {
+    if (phase === 'proofreading') {
       event.preventDefault();
     }
   };
 
   const handleInteractOutside = (event: Event) => {
-    if (isProcessing) {
+    if (phase === 'proofreading') {
       event.preventDefault();
     }
   };
@@ -419,7 +495,11 @@ export function RetranscribeDialog({
             ) : phase === 'transcribing' ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
-                {hasExistingTranscripts ? '正在重新转录…' : '正在转录录音…'}
+                {isCancelling
+                  ? '正在取消转录…'
+                  : hasExistingTranscripts
+                    ? '正在重新转录…'
+                    : '正在转录录音…'}
               </>
             ) : error ? (
               <>
@@ -435,7 +515,9 @@ export function RetranscribeDialog({
           </DialogTitle>
           <DialogDescription>
             {isProcessing
-              ? progress?.message || '正在处理音频…'
+              ? isCancelling
+                ? '正在等待当前音频片段结束并释放模型，请稍候…'
+                : progress?.message || '正在处理音频…'
               : error
                 ? (hasExistingTranscripts ? '重新转录时发生错误' : '转录时发生错误')
                 : (hasExistingTranscripts
@@ -445,6 +527,32 @@ export function RetranscribeDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-3">
+          {!isProcessing && !error && busyOtherJob && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 space-y-2.5">
+              <div className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1">
+                  <p className="font-medium">
+                    当前已有另一个会议正在后台转录（{Math.round(busyOtherJob.progress_percentage)}%）
+                  </p>
+                  <p className="text-muted-foreground">
+                    {busyOtherJob.message || '请等待该任务完成后再开始新的转录，或先取消正在进行的任务。'}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isCancelling}
+                onClick={() => void handleCancelOtherJob()}
+              >
+                <X className="h-3.5 w-3.5 mr-1.5" />
+                {isCancelling ? '正在取消…' : '取消当前后台转录'}
+              </Button>
+            </div>
+          )}
+
           {!isProcessing && !error && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
@@ -563,7 +671,7 @@ export function RetranscribeDialog({
               <Button
                 onClick={handleStartRetranscription}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!meetingFolderPath || loadingModels || !selectedModelDetails}
+                disabled={!meetingFolderPath || loadingModels || !selectedModelDetails || Boolean(busyOtherJob)}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
                 {hasExistingTranscripts ? '开始重新转录' : '开始转录'}
@@ -571,10 +679,21 @@ export function RetranscribeDialog({
             </>
           )}
           {isProcessing && (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="h-4 w-4 mr-2" />
-              {phase === 'proofreading' ? '跳过校对' : '取消'}
-            </Button>
+            <>
+              {phase === 'transcribing' && (
+                <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                  后台继续
+                </Button>
+              )}
+              <Button variant="outline" onClick={handleCancel} disabled={isCancelling}>
+                <X className="h-4 w-4 mr-2" />
+                {phase === 'proofreading'
+                  ? '跳过校对'
+                  : isCancelling
+                    ? '正在取消…'
+                    : '取消转录'}
+              </Button>
+            </>
           )}
           {error && (
             <>

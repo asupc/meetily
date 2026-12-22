@@ -3,7 +3,7 @@
 import { useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, FolderOpen, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { Copy, FolderOpen, Loader2, RefreshCw, Sparkles, Users } from 'lucide-react';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { TerminologyProofreadDialog } from './TerminologyProofreadDialog';
 
@@ -18,6 +18,9 @@ interface TranscriptButtonGroupProps {
   onOpenRetranscribe?: () => void;
   onOpenProofread?: () => void;
   onManageSpeakers?: () => void;
+  isTranscribing?: boolean;
+  transcribingProgress?: number;
+  isOtherTranscribing?: boolean;
 }
 
 
@@ -31,6 +34,9 @@ export function TranscriptButtonGroup({
   onOpenRetranscribe,
   onOpenProofread,
   onManageSpeakers,
+  isTranscribing = false,
+  transcribingProgress,
+  isOtherTranscribing = false,
 }: TranscriptButtonGroupProps) {
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
   const [showProofreadDialog, setShowProofreadDialog] = useState(false);
@@ -81,7 +87,7 @@ export function TranscriptButtonGroup({
             variant="outline"
             className="px-2 @[22rem]:px-3"
             onClick={onManageSpeakers}
-            disabled={!hasExistingTranscripts}
+            disabled={!hasExistingTranscripts || isTranscribing}
             title="查看并命名说话人"
           >
             <Users className="@[22rem]:mr-2" size={18} />
@@ -101,11 +107,13 @@ export function TranscriptButtonGroup({
                 setShowProofreadDialog(true);
               }
             }}
-            disabled={!hasExistingTranscripts}
+            disabled={!hasExistingTranscripts || isTranscribing}
             title={
-              hasExistingTranscripts
-                ? '使用行业词表与大语言模型单独校对专业术语'
-                : '暂无可校对的转录内容'
+              isTranscribing
+                ? '正在转录中，请等待转录完成后再校对'
+                : hasExistingTranscripts
+                  ? '使用行业词表与大语言模型单独校对专业术语'
+                  : '暂无可校对的转录内容'
             }
           >
             <Sparkles className="@[22rem]:mr-2" size={16} />
@@ -117,6 +125,7 @@ export function TranscriptButtonGroup({
           <Button
             size="sm"
             variant="outline"
+            disabled={isOtherTranscribing}
             className="bg-gradient-to-r from-blue-50 dark:from-blue-950/40 to-purple-50 dark:to-purple-950/40 hover:from-blue-100 dark:hover:from-blue-900/50 hover:to-purple-100 dark:hover:to-purple-900/50 border-blue-200 dark:border-blue-900 px-2 @[22rem]:px-4"
             onClick={() => {
               if (onOpenRetranscribe) {
@@ -125,11 +134,27 @@ export function TranscriptButtonGroup({
                 setShowRetranscribeDialog(true);
               }
             }}
-            title={hasExistingTranscripts ? '重新转录该会议的录音（将覆盖当前转录内容）' : '选择语音模型转录已录制的音频'}
+            title={
+              isTranscribing
+                ? '当前会议正在转录中，点击查看进度或取消'
+                : isOtherTranscribing
+                  ? '另一个会议正在后台转录中，请等待完成或先取消'
+                  : hasExistingTranscripts
+                    ? '重新转录该会议的录音（将覆盖当前转录内容）'
+                    : '选择语音模型转录已录制的音频'
+            }
           >
-            <RefreshCw className="@[22rem]:mr-2" size={18} />
+            {isTranscribing ? (
+              <Loader2 className="h-4 w-4 animate-spin @[22rem]:mr-2 text-blue-600 dark:text-blue-400" />
+            ) : (
+              <RefreshCw className="@[22rem]:mr-2" size={18} />
+            )}
             <span className="hidden @[22rem]:inline">
-              {hasExistingTranscripts ? '重新转录' : '模型转录'}
+              {isTranscribing
+                ? `转录中${typeof transcribingProgress === 'number' ? ` ${Math.round(transcribingProgress)}%` : '…'}`
+                : hasExistingTranscripts
+                  ? '重新转录'
+                  : '模型转录'}
             </span>
           </Button>
         )}

@@ -13,7 +13,7 @@ use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// Global flag to track if retranscription is in progress
@@ -22,18 +22,30 @@ static RETRANSCRIPTION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 /// Global flag to signal cancellation
 static RETRANSCRIPTION_CANCELLED: AtomicBool = AtomicBool::new(false);
 
-/// RAII guard for RETRANSCRIPTION_IN_PROGRESS flag
-/// Ensures flag is cleared even if retranscription panics or returns early
+/// Latest progress snapshot of the currently running retranscription (if any)
+static ACTIVE_RETRANSCRIPTION: LazyLock<Mutex<Option<RetranscriptionProgress>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// RAII guard for RETRANSCRIPTION_IN_PROGRESS flag and active progress state.
+/// Ensures both are cleared even if retranscription panics or returns early.
 struct RetranscriptionGuard;
 
 impl RetranscriptionGuard {
-    /// Create guard and set flag atomically
-    fn acquire() -> Result<Self, String> {
+    /// Create guard and set flag + initial active status atomically
+    fn acquire(meeting_id: &str) -> Result<Self, String> {
         if RETRANSCRIPTION_IN_PROGRESS
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
             return Err(crate::error_codes::RETRANSCRIPTION_ALREADY_IN_PROGRESS.to_string());
+        }
+        if let Ok(mut guard) = ACTIVE_RETRANSCRIPTION.lock() {
+            *guard = Some(RetranscriptionProgress {
+                meeting_id: meeting_id.to_string(),
+                stage: "preparing".to_string(),
+                progress_percentage: 0,
+                message: "正在准备转录任务…".to_string(),
+            });
         }
         Ok(RetranscriptionGuard)
     }
@@ -41,6 +53,9 @@ impl RetranscriptionGuard {
 
 impl Drop for RetranscriptionGuard {
     fn drop(&mut self) {
+        if let Ok(mut guard) = ACTIVE_RETRANSCRIPTION.lock() {
+            *guard = None;
+        }
         RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
@@ -82,6 +97,17 @@ pub fn is_retranscription_in_progress() -> bool {
     RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst)
 }
 
+/// Get the latest progress snapshot of any active retranscription job
+pub fn get_active_retranscription() -> Option<RetranscriptionProgress> {
+    if !is_retranscription_in_progress() {
+        return None;
+    }
+    ACTIVE_RETRANSCRIPTION
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
 /// Cancel ongoing retranscription
 pub fn cancel_retranscription() {
     RETRANSCRIPTION_CANCELLED.store(true, Ordering::SeqCst);
@@ -97,7 +123,7 @@ pub async fn start_retranscription<R: Runtime>(
     provider: Option<String>,
 ) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
-    let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
+    let _guard = RetranscriptionGuard::acquire(&meeting_id).map_err(|e| anyhow!(e))?;
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
@@ -521,15 +547,16 @@ fn emit_progress<R: Runtime>(
     progress: u32,
     message: &str,
 ) {
-    let _ = app.emit(
-        "retranscription-progress",
-        RetranscriptionProgress {
-            meeting_id: meeting_id.to_string(),
-            stage: stage.to_string(),
-            progress_percentage: progress,
-            message: message.to_string(),
-        },
-    );
+    let payload = RetranscriptionProgress {
+        meeting_id: meeting_id.to_string(),
+        stage: stage.to_string(),
+        progress_percentage: progress,
+        message: message.to_string(),
+    };
+    if let Ok(mut guard) = ACTIVE_RETRANSCRIPTION.lock() {
+        *guard = Some(payload.clone());
+    }
+    let _ = app.emit("retranscription-progress", payload);
 }
 
 /// Get or initialize the Whisper engine, auto-loading the model if needed
@@ -877,6 +904,11 @@ pub async fn is_retranscription_in_progress_command() -> bool {
     is_retranscription_in_progress()
 }
 
+#[tauri::command]
+pub async fn get_retranscription_status_command() -> Option<RetranscriptionProgress> {
+    get_active_retranscription()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -955,6 +987,27 @@ mod tests {
         assert_ne!(segments[0].id, segments[1].id);
         assert!(segments[0].id.starts_with("transcript-"));
         assert!(segments[1].id.starts_with("transcript-"));
+    }
+
+    #[test]
+    fn test_active_retranscription_guard_tracks_and_clears_status() {
+        RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
+        if let Ok(mut g) = ACTIVE_RETRANSCRIPTION.lock() {
+            *g = None;
+        }
+        assert!(get_active_retranscription().is_none());
+
+        {
+            let _guard = RetranscriptionGuard::acquire("meeting-xyz").unwrap();
+            let active = get_active_retranscription().expect("active status should be present");
+            assert_eq!(active.meeting_id, "meeting-xyz");
+            assert_eq!(active.stage, "preparing");
+            // Second acquire must fail while guard is held
+            assert!(RetranscriptionGuard::acquire("meeting-other").is_err());
+        }
+
+        assert!(!is_retranscription_in_progress());
+        assert!(get_active_retranscription().is_none());
     }
 
     #[test]
