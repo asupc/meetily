@@ -1,16 +1,19 @@
-"""Local Qwen3-ASR-1.7B HTTP service for Meetily.
+"""Local Qwen3-ASR HTTP service for Meetily (managed or standalone).
 
-Provides a lightweight FastAPI server exposing:
+Exposes:
   - GET  /health      Check server & GPU model readiness
   - POST /transcribe  Transcribe a 16kHz WAV chunk with free-form context biasing
 
-Designed for RTX 5060 (8GB VRAM) and other CUDA GPUs (uses ~3.5-4GB VRAM in bf16).
+Also supports `--download-only` mode so Meetily can download model weights
+directly into its managed app data directory before starting the service.
 """
 
 from __future__ import annotations
 
+import argparse
 import io
 import os
+import sys
 import threading
 import time
 import wave
@@ -18,9 +21,6 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-import uvicorn
 
 try:
     import soundfile as sf
@@ -29,6 +29,7 @@ except ImportError:
 
 MODEL_ID = os.environ.get("QWEN_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B").strip()
 DOWNLOAD_SOURCE = os.environ.get("QWEN_ASR_SOURCE", "modelscope").strip().lower()
+CACHE_DIR = os.environ.get("QWEN_ASR_CACHE_DIR", "").strip()
 MAX_NEW_TOKENS = int(os.environ.get("QWEN_ASR_MAX_NEW_TOKENS", "512"))
 HOST = os.environ.get("QWEN_ASR_HOST", "127.0.0.1").strip()
 PORT = int(os.environ.get("QWEN_ASR_PORT", "8765"))
@@ -52,82 +53,45 @@ LANGUAGE_MAP = {
 }
 
 
-class EngineState:
-    def __init__(self) -> None:
-        self.model = None
-        self.device: str = "unknown"
-        self.dtype_name: str = "unknown"
-        self.model_path: str = MODEL_ID
-        self.loading: bool = True
-        self.ready: bool = False
-        self.error: Optional[str] = None
-        self.infer_lock = threading.Lock()
+def log(msg: str) -> None:
+    print(f"[Qwen3-ASR] {msg}", flush=True)
 
 
-state = EngineState()
-
-app = FastAPI(title="Meetily Qwen3-ASR Local Server", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-def _resolve_model_path(model_id: str) -> str:
-    """Resolve a local directory or download via ModelScope when configured."""
+def _resolve_model_path(model_id: str, source: str, cache_dir: str) -> str:
+    """Resolve a local directory or download via ModelScope / HuggingFace."""
     if Path(model_id).exists():
         return model_id
-    if DOWNLOAD_SOURCE == "modelscope":
+
+    if cache_dir:
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        os.environ.setdefault("MODELSCOPE_CACHE", cache_dir)
+        os.environ.setdefault("HF_HOME", cache_dir)
+
+    if source == "modelscope":
         try:
             from modelscope import snapshot_download  # type: ignore
 
-            print(f"[Qwen3-ASR] 正在通过 ModelScope 检查/下载模型: {model_id}")
-            return snapshot_download(model_id)
+            log(f"正在通过 ModelScope 检查/下载模型: {model_id}")
+            kwargs = {"cache_dir": cache_dir} if cache_dir else {}
+            local_dir = snapshot_download(model_id, **kwargs)
+            log(f"模型已就绪: {local_dir}")
+            return local_dir
         except ImportError:
-            print("[Qwen3-ASR] 未安装 modelscope，回退到 HuggingFace 下载。")
+            log("未安装 modelscope，回退到 HuggingFace 下载。")
         except Exception as exc:
-            print(f"[Qwen3-ASR] ModelScope 下载失败 ({exc})，回退到 HuggingFace。")
-    return model_id
+            log(f"ModelScope 下载失败 ({exc})，回退到 HuggingFace。")
 
-
-def _load_model_worker() -> None:
     try:
-        import torch
-        from qwen_asr import Qwen3ASRModel
+        from huggingface_hub import snapshot_download as hf_snapshot_download  # type: ignore
 
-        resolved_path = _resolve_model_path(MODEL_ID)
-        state.model_path = resolved_path
-
-        if torch.cuda.is_available():
-            device = "cuda:0"
-            dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-        else:
-            device = "cpu"
-            dtype = torch.float32
-
-        state.device = device
-        state.dtype_name = str(dtype).replace("torch.", "")
-
-        print(f"[Qwen3-ASR] 正在加载模型 {resolved_path} (device={device}, dtype={state.dtype_name}) ...")
-        t0 = time.perf_counter()
-        state.model = Qwen3ASRModel.from_pretrained(
-            resolved_path,
-            dtype=dtype,
-            device_map=device,
-            max_inference_batch_size=1,
-            max_new_tokens=MAX_NEW_TOKENS,
-        )
-        elapsed = time.perf_counter() - t0
-        state.ready = True
-        state.loading = False
-        print(f"[Qwen3-ASR] 模型加载完成，耗时 {elapsed:.1f}s，服务就绪: http://{HOST}:{PORT}")
+        log(f"正在通过 HuggingFace 检查/下载模型: {model_id}")
+        kwargs = {"cache_dir": cache_dir} if cache_dir else {}
+        local_dir = hf_snapshot_download(repo_id=model_id, **kwargs)
+        log(f"模型已就绪: {local_dir}")
+        return local_dir
     except Exception as exc:
-        state.error = str(exc)
-        state.loading = False
-        state.ready = False
-        print(f"[Qwen3-ASR] 模型加载失败: {exc}")
+        log(f"HuggingFace 预下载失败 ({exc})，将交由模型加载器直接解析。")
+        return model_id
 
 
 def _decode_wav_bytes(raw: bytes) -> tuple[np.ndarray, int]:
@@ -167,79 +131,164 @@ def _clean_asr_text(raw_text: str) -> str:
     return text
 
 
-@app.on_event("startup")
-def on_startup() -> None:
-    threading.Thread(target=_load_model_worker, daemon=True).start()
+def create_app(model_id: str, source: str, cache_dir: str, host: str, port: int):
+    from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+    from fastapi.middleware.cors import CORSMiddleware
 
+    class EngineState:
+        def __init__(self) -> None:
+            self.model = None
+            self.device: str = "unknown"
+            self.dtype_name: str = "unknown"
+            self.model_path: str = model_id
+            self.loading: bool = True
+            self.ready: bool = False
+            self.error: Optional[str] = None
+            self.infer_lock = threading.Lock()
 
-@app.get("/health")
-def health() -> dict:
-    return {
-        "status": "ok" if state.ready else ("loading" if state.loading else "error"),
-        "ready": state.ready,
-        "loading": state.loading,
-        "model": MODEL_ID,
-        "device": state.device,
-        "dtype": state.dtype_name,
-        "error": state.error,
-    }
+    state = EngineState()
+    app = FastAPI(title="Meetily Qwen3-ASR Local Server", version="1.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
+    def _load_model_worker() -> None:
+        try:
+            import torch
+            from qwen_asr import Qwen3ASRModel
 
-@app.post("/transcribe")
-async def transcribe(
-    file: UploadFile = File(...),
-    context: str = Form(default=""),
-    language: str = Form(default=""),
-) -> dict:
-    if state.loading:
-        raise HTTPException(status_code=503, detail="Qwen3-ASR 模型正在加载中，请稍候重试。")
-    if not state.ready or state.model is None:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Qwen3-ASR 模型未就绪: {state.error or 'unknown error'}",
-        )
+            resolved_path = _resolve_model_path(model_id, source, cache_dir)
+            state.model_path = resolved_path
 
-    raw = await file.read()
-    if not raw:
-        return {"text": "", "language": "", "duration_ms": 0}
+            if torch.cuda.is_available():
+                device = "cuda:0"
+                dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            else:
+                device = "cpu"
+                dtype = torch.float32
 
-    try:
-        wav, sr = _decode_wav_bytes(raw)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"无法解析音频数据: {exc}") from exc
+            state.device = device
+            state.dtype_name = str(dtype).replace("torch.", "")
 
-    if wav.size == 0:
-        return {"text": "", "language": "", "duration_ms": 0}
-
-    norm_lang = _normalize_language(language)
-    clean_context = context.strip()
-
-    t0 = time.perf_counter()
-    try:
-        with state.infer_lock:
-            results = state.model.transcribe(
-                audio=(wav, sr),
-                context=clean_context,
-                language=norm_lang,
-                return_time_stamps=False,
+            log(f"正在加载模型 {resolved_path} (device={device}, dtype={state.dtype_name}) ...")
+            t0 = time.perf_counter()
+            state.model = Qwen3ASRModel.from_pretrained(
+                resolved_path,
+                dtype=dtype,
+                device_map=device,
+                max_inference_batch_size=1,
+                max_new_tokens=MAX_NEW_TOKENS,
             )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Qwen3-ASR 推理失败: {exc}") from exc
+            elapsed = time.perf_counter() - t0
+            state.ready = True
+            state.loading = False
+            log(f"模型加载完成，耗时 {elapsed:.1f}s，服务就绪: http://{host}:{port}")
+        except Exception as exc:
+            state.error = str(exc)
+            state.loading = False
+            state.ready = False
+            log(f"模型加载失败: {exc}")
 
-    elapsed_ms = int((time.perf_counter() - t0) * 1000)
-    if not results:
-        return {"text": "", "language": norm_lang or "", "duration_ms": elapsed_ms}
+    @app.on_event("startup")
+    def on_startup() -> None:
+        threading.Thread(target=_load_model_worker, daemon=True).start()
 
-    first = results[0]
-    text = _clean_asr_text(getattr(first, "text", "") or "")
-    detected_lang = getattr(first, "language", "") or (norm_lang or "")
+    @app.get("/health")
+    def health() -> dict:
+        return {
+            "status": "ok" if state.ready else ("loading" if state.loading else "error"),
+            "ready": state.ready,
+            "loading": state.loading,
+            "model": model_id,
+            "device": state.device,
+            "dtype": state.dtype_name,
+            "error": state.error,
+        }
 
-    return {
-        "text": text,
-        "language": detected_lang,
-        "duration_ms": elapsed_ms,
-    }
+    @app.post("/transcribe")
+    async def transcribe(
+        file: UploadFile = File(...),
+        context: str = Form(default=""),
+        language: str = Form(default=""),
+    ) -> dict:
+        if state.loading:
+            raise HTTPException(status_code=503, detail="Qwen3-ASR 模型正在加载中，请稍候重试。")
+        if not state.ready or state.model is None:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Qwen3-ASR 模型未就绪: {state.error or 'unknown error'}",
+            )
+
+        raw = await file.read()
+        if not raw:
+            return {"text": "", "language": "", "duration_ms": 0}
+
+        try:
+            wav, sr = _decode_wav_bytes(raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法解析音频数据: {exc}") from exc
+
+        if wav.size == 0:
+            return {"text": "", "language": "", "duration_ms": 0}
+
+        norm_lang = _normalize_language(language)
+        clean_context = context.strip()
+
+        t0 = time.perf_counter()
+        try:
+            with state.infer_lock:
+                results = state.model.transcribe(
+                    audio=(wav, sr),
+                    context=clean_context,
+                    language=norm_lang,
+                    return_time_stamps=False,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Qwen3-ASR 推理失败: {exc}") from exc
+
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        if not results:
+            return {"text": "", "language": norm_lang or "", "duration_ms": elapsed_ms}
+
+        first = results[0]
+        text = _clean_asr_text(getattr(first, "text", "") or "")
+        detected_lang = getattr(first, "language", "") or (norm_lang or "")
+
+        return {
+            "text": text,
+            "language": detected_lang,
+            "duration_ms": elapsed_ms,
+        }
+
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Meetily Local Qwen3-ASR Server")
+    parser.add_argument("--download-only", action="store_true", help="Only download model weights and exit")
+    parser.add_argument("--model", default=MODEL_ID, help="Model ID or local path")
+    parser.add_argument("--source", default=DOWNLOAD_SOURCE, help="modelscope or huggingface")
+    parser.add_argument("--cache-dir", default=CACHE_DIR, help="Directory to store downloaded model weights")
+    parser.add_argument("--host", default=HOST, help="Bind host")
+    parser.add_argument("--port", type=int, default=PORT, help="Bind port")
+    args = parser.parse_args()
+
+    if args.download_only:
+        path = _resolve_model_path(args.model, args.source.lower(), args.cache_dir)
+        if not Path(path).exists():
+            log(f"模型下载未产生本地目录: {path}")
+            sys.exit(1)
+        log(f"DOWNLOAD_DONE:{path}")
+        return
+
+    import uvicorn
+
+    app = create_app(args.model, args.source.lower(), args.cache_dir, args.host, args.port)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host=HOST, port=PORT, log_level="info")
+    main()

@@ -1,12 +1,30 @@
 export const DEFAULT_QWEN_ASR_ENDPOINT = 'http://127.0.0.1:8765';
+export const DEFAULT_QWEN_ASR_MODEL = 'Qwen/Qwen3-ASR-1.7B';
+export const DEFAULT_QWEN_ASR_SOURCE: QwenAsrDownloadSource = 'modelscope';
+
+export type QwenAsrDownloadSource = 'modelscope' | 'huggingface';
+export type RetranscribeEngineChoice = 'whisper' | 'parakeet' | 'qwen_asr';
+
+export const QWEN_ASR_MODEL_OPTIONS = [
+  {
+    id: 'Qwen/Qwen3-ASR-1.7B',
+    label: 'Qwen3-ASR-1.7B（推荐 · 高精度上下文感知）',
+    sizeHint: '约 3.4GB · 显存占用约 4GB（适配 RTX 5060）',
+  },
+  {
+    id: 'Qwen/Qwen3-ASR-0.6B',
+    label: 'Qwen3-ASR-0.6B（轻量 · 更快更省显存）',
+    sizeHint: '约 1.2GB · 显存占用约 2GB',
+  },
+] as const;
 
 const STORAGE_KEY = 'meetily.qwenAsrPreferences.v1';
-
-export type RetranscribeEngineChoice = 'whisper' | 'parakeet' | 'qwen_asr';
 
 export interface QwenAsrPreferences {
   endpoint: string;
   preferredEngine?: RetranscribeEngineChoice;
+  modelId: string;
+  downloadSource: QwenAsrDownloadSource;
 }
 
 export interface QwenAsrHealth {
@@ -19,14 +37,39 @@ export interface QwenAsrHealth {
   error?: string | null;
 }
 
+export interface QwenAsrManagerStatus {
+  python_available: boolean;
+  python_version: string | null;
+  venv_ready: boolean;
+  model_id: string;
+  model_downloaded: boolean;
+  model_size_mb: number;
+  managed_running: boolean;
+  endpoint: string;
+  install_dir: string;
+  busy_action: string | null;
+  status_message: string;
+  last_error: string | null;
+  recent_logs: string[];
+  health: QwenAsrHealth | null;
+}
+
 export function loadQwenAsrPreferences(): QwenAsrPreferences {
   if (typeof window === 'undefined') {
-    return { endpoint: DEFAULT_QWEN_ASR_ENDPOINT };
+    return {
+      endpoint: DEFAULT_QWEN_ASR_ENDPOINT,
+      modelId: DEFAULT_QWEN_ASR_MODEL,
+      downloadSource: DEFAULT_QWEN_ASR_SOURCE,
+    };
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { endpoint: DEFAULT_QWEN_ASR_ENDPOINT };
+      return {
+        endpoint: DEFAULT_QWEN_ASR_ENDPOINT,
+        modelId: DEFAULT_QWEN_ASR_MODEL,
+        downloadSource: DEFAULT_QWEN_ASR_SOURCE,
+      };
     }
     const parsed = JSON.parse(raw) as Partial<QwenAsrPreferences>;
     return {
@@ -40,22 +83,34 @@ export function loadQwenAsrPreferences(): QwenAsrPreferences {
         parsed.preferredEngine === 'qwen_asr'
           ? parsed.preferredEngine
           : undefined,
+      modelId:
+        typeof parsed.modelId === 'string' && parsed.modelId.trim()
+          ? parsed.modelId.trim()
+          : DEFAULT_QWEN_ASR_MODEL,
+      downloadSource:
+        parsed.downloadSource === 'huggingface' ? 'huggingface' : 'modelscope',
     };
   } catch {
-    return { endpoint: DEFAULT_QWEN_ASR_ENDPOINT };
+    return {
+      endpoint: DEFAULT_QWEN_ASR_ENDPOINT,
+      modelId: DEFAULT_QWEN_ASR_MODEL,
+      downloadSource: DEFAULT_QWEN_ASR_SOURCE,
+    };
   }
 }
 
-export function saveQwenAsrPreferences(prefs: QwenAsrPreferences): void {
+export function saveQwenAsrPreferences(prefs: Partial<QwenAsrPreferences>): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        endpoint: prefs.endpoint.trim() || DEFAULT_QWEN_ASR_ENDPOINT,
-        preferredEngine: prefs.preferredEngine,
-      })
-    );
+    const current = loadQwenAsrPreferences();
+    const merged: QwenAsrPreferences = {
+      endpoint: (prefs.endpoint ?? current.endpoint).trim() || DEFAULT_QWEN_ASR_ENDPOINT,
+      preferredEngine:
+        prefs.preferredEngine !== undefined ? prefs.preferredEngine : current.preferredEngine,
+      modelId: (prefs.modelId ?? current.modelId).trim() || DEFAULT_QWEN_ASR_MODEL,
+      downloadSource: prefs.downloadSource ?? current.downloadSource,
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
   } catch {
     // ignore storage quota errors
   }

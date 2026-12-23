@@ -138,7 +138,7 @@ pub async fn check_qwen_asr_health(endpoint: Option<&str>) -> Result<QwenAsrHeal
 
     let resp = client.get(&url).send().await.map_err(|e| {
         anyhow!(
-            "无法连接本地 Qwen3-ASR 服务（{}）。请先启动 services/qwen_asr_server/start_windows.bat。详情: {}",
+            "无法连接本地 Qwen3-ASR 服务（{}）。请先在「设置 → 转录」中启动内置 Qwen3-ASR 服务。详情: {}",
             base,
             e
         )

@@ -956,6 +956,11 @@ pub fn run() {
             audio::retranscription::is_retranscription_in_progress_command,
             audio::retranscription::get_retranscription_status_command,
             audio::qwen_asr_client::check_qwen_asr_health_command,
+            audio::qwen_asr_manager::get_qwen_asr_manager_status_command,
+            audio::qwen_asr_manager::setup_and_download_qwen_asr_command,
+            audio::qwen_asr_manager::start_qwen_asr_server_command,
+            audio::qwen_asr_manager::stop_qwen_asr_server_command,
+            audio::qwen_asr_manager::delete_qwen_asr_model_command,
             // Terminology proofreading commands
             summary::terminology_proofread::proofread_meeting_transcripts,
             summary::terminology_proofread::cancel_transcript_proofread_command,
@@ -990,6 +995,8 @@ pub fn run() {
                         }
 
                         // Clean up sidecar
+                        audio::qwen_asr_manager::stop_managed_server_sync();
+
                         log::info!("Cleaning up sidecar...");
                         if let Err(e) = summary::summary_engine::force_shutdown_sidecar().await {
                             log::error!("Failed to force shutdown sidecar: {}", e);

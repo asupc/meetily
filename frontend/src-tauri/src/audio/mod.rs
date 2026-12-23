@@ -46,6 +46,7 @@ pub mod constants;
 
 // Retranscription module (re-process stored audio with different settings)
 pub mod qwen_asr_client;
+pub mod qwen_asr_manager;
 pub mod retranscription;
 
 // Import module (import external audio files as new meetings)
