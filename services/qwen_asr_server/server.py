@@ -8,14 +8,14 @@ Also supports `--download-only` mode so Meetily can download model weights
 directly into its managed app data directory before starting the service.
 """
 
-from __future__ import annotations
-
 import argparse
+import asyncio
 import io
 import os
 import sys
 import threading
 import time
+import traceback
 import wave
 from pathlib import Path
 from typing import Optional
@@ -26,6 +26,17 @@ try:
     import soundfile as sf
 except ImportError:
     sf = None  # type: ignore
+
+try:
+    from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+    from fastapi.middleware.cors import CORSMiddleware
+except ImportError:
+    FastAPI = None  # type: ignore
+    File = None  # type: ignore
+    Form = None  # type: ignore
+    HTTPException = None  # type: ignore
+    UploadFile = None  # type: ignore
+    CORSMiddleware = None  # type: ignore
 
 MODEL_ID = os.environ.get("QWEN_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B").strip()
 DOWNLOAD_SOURCE = os.environ.get("QWEN_ASR_SOURCE", "modelscope").strip().lower()
@@ -132,8 +143,8 @@ def _clean_asr_text(raw_text: str) -> str:
 
 
 def create_app(model_id: str, source: str, cache_dir: str, host: str, port: int):
-    from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-    from fastapi.middleware.cors import CORSMiddleware
+    if FastAPI is None:
+        raise RuntimeError("未安装 fastapi，请重新初始化本地 Qwen3-ASR 依赖环境。")
 
     class EngineState:
         def __init__(self) -> None:
@@ -206,7 +217,19 @@ def create_app(model_id: str, source: str, cache_dir: str, host: str, port: int)
             "device": state.device,
             "dtype": state.dtype_name,
             "error": state.error,
+            "pid": os.getpid(),
         }
+
+    @app.post("/shutdown")
+    def shutdown() -> dict:
+        log("收到停止请求，正在关闭本地 Qwen3-ASR 服务…")
+
+        def _exit_soon() -> None:
+            time.sleep(0.15)
+            os._exit(0)
+
+        threading.Thread(target=_exit_soon, daemon=True).start()
+        return {"status": "stopping"}
 
     @app.post("/transcribe")
     async def transcribe(
@@ -238,15 +261,20 @@ def create_app(model_id: str, source: str, cache_dir: str, host: str, port: int)
         clean_context = context.strip()
 
         t0 = time.perf_counter()
-        try:
+
+        def _run_infer():
             with state.infer_lock:
-                results = state.model.transcribe(
+                return state.model.transcribe(
                     audio=(wav, sr),
                     context=clean_context,
                     language=norm_lang,
                     return_time_stamps=False,
                 )
+
+        try:
+            results = await asyncio.to_thread(_run_infer)
         except Exception as exc:
+            log(f"推理异常: {exc}\n{traceback.format_exc()}")
             raise HTTPException(status_code=500, detail=f"Qwen3-ASR 推理失败: {exc}") from exc
 
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -287,7 +315,7 @@ def main() -> None:
     import uvicorn
 
     app = create_app(args.model, args.source.lower(), args.cache_dir, args.host, args.port)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=False)
 
 
 if __name__ == "__main__":
