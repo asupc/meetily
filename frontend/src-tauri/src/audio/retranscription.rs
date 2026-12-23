@@ -121,6 +121,8 @@ pub async fn start_retranscription<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    qwen_asr_endpoint: Option<String>,
+    context_prompt: Option<String>,
 ) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire(&meeting_id).map_err(|e| anyhow!(e))?;
@@ -129,10 +131,23 @@ pub async fn start_retranscription<R: Runtime>(
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
-    let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider).await;
+    let use_qwen_asr = provider.as_deref() == Some("qwen_asr");
+    let result = run_retranscription(
+        app.clone(),
+        meeting_id.clone(),
+        meeting_folder_path,
+        language,
+        model,
+        provider,
+        qwen_asr_endpoint,
+        context_prompt,
+    )
+    .await;
 
-    // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
+    // Unload local in-process engine after the batch job (not needed for external Qwen3-ASR HTTP service)
+    if !use_qwen_asr {
+        super::common::unload_engine_after_batch(use_parakeet).await;
+    }
 
     // Guard will automatically clear flag on drop
     // No need for manual: RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
@@ -217,12 +232,15 @@ async fn run_retranscription<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    qwen_asr_endpoint: Option<String>,
+    context_prompt: Option<String>,
 ) -> Result<RetranscriptionResult> {
     let folder_path = PathBuf::from(&meeting_folder_path);
     let audio_path = find_audio_file(&folder_path)?;
 
     // Determine which provider to use (default to whisper)
     let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_qwen_asr = provider.as_deref() == Some("qwen_asr");
 
     info!(
         "Starting retranscription for meeting {} with language {:?}, model {:?}, provider {:?}",
@@ -337,10 +355,43 @@ async fn run_retranscription<R: Runtime>(
         return Err(anyhow!("音频文件中未检测到语音"));
     }
 
-    emit_progress(&app, &meeting_id, "transcribing", 25, "正在加载转录引擎…");
+    emit_progress(
+        &app,
+        &meeting_id,
+        "transcribing",
+        25,
+        if use_qwen_asr {
+            "正在连接本地 Qwen3-ASR 服务…"
+        } else {
+            "正在加载转录引擎…"
+        },
+    );
 
     // Initialize the appropriate engine once (not per-segment)
-    let whisper_engine = if !use_parakeet {
+    let qwen_asr_client = if use_qwen_asr {
+        let ep = super::qwen_asr_client::normalize_endpoint(qwen_asr_endpoint.as_deref());
+        let health = super::qwen_asr_client::check_qwen_asr_health(Some(&ep)).await?;
+        if health.loading {
+            return Err(anyhow!(
+                "本地 Qwen3-ASR 模型（{}）仍在加载中，请稍候几秒再试。",
+                health.model
+            ));
+        }
+        if !health.ready {
+            return Err(anyhow!(
+                "本地 Qwen3-ASR 服务未就绪：{}",
+                health.error.unwrap_or_else(|| health.status.clone())
+            ));
+        }
+        info!(
+            "Connected to local Qwen3-ASR server at {} (model={}, device={})",
+            ep, health.model, health.device
+        );
+        Some((super::qwen_asr_client::build_http_client()?, ep))
+    } else {
+        None
+    };
+    let whisper_engine = if !use_parakeet && !use_qwen_asr {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -379,6 +430,7 @@ async fn run_retranscription<R: Runtime>(
     // Process each speech segment with progress updates
     let mut all_transcripts: Vec<(String, f64, f64)> = Vec::new(); // (text, start_ms, end_ms)
     let mut total_confidence = 0.0f32;
+    let mut recent_transcript_window = String::new();
 
     for (i, segment) in processable_segments.iter().enumerate() {
         // Check for cancellation before each segment
@@ -409,7 +461,23 @@ async fn run_retranscription<R: Runtime>(
         }
 
         // Transcribe this segment
-        let (text, conf) = if use_parakeet {
+        let (text, conf) = if use_qwen_asr {
+            let (client, endpoint) = qwen_asr_client.as_ref().unwrap();
+            let ctx = super::qwen_asr_client::build_qwen_asr_context(
+                context_prompt.as_deref(),
+                &recent_transcript_window,
+            );
+            let text = super::qwen_asr_client::transcribe_chunk_with_qwen_asr(
+                client,
+                endpoint,
+                &segment.samples,
+                &ctx,
+                language.as_deref(),
+            )
+            .await
+            .map_err(|e| anyhow!("Qwen3-ASR 转录第 {} 段失败：{}", i + 1, e))?;
+            (text, 0.95f32)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
                 .transcribe_audio(segment.samples.clone())
@@ -428,6 +496,19 @@ async fn run_retranscription<R: Runtime>(
         // Skip empty transcripts
         let trimmed = text.trim();
         if !trimmed.is_empty() {
+            if use_qwen_asr {
+                if !recent_transcript_window.is_empty() {
+                    recent_transcript_window.push(' ');
+                }
+                recent_transcript_window.push_str(trimmed);
+                let char_count = recent_transcript_window.chars().count();
+                if char_count > 320 {
+                    recent_transcript_window = recent_transcript_window
+                        .chars()
+                        .skip(char_count - 240)
+                        .collect();
+                }
+            }
             debug!(
                 "Segment {}/{}: {:.1}s, conf={:.2}, text='{}'",
                 i + 1, processable_count, segment_duration_sec, conf,
@@ -841,6 +922,8 @@ pub async fn transcribe_saved_recording<R: Runtime>(
         None,
         Some(config.model),
         Some(config.provider),
+        None,
+        None,
     )
     .await
     .map_err(|error| error.to_string())
@@ -855,6 +938,8 @@ pub async fn start_retranscription_command<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    qwen_asr_endpoint: Option<String>,
+    context_prompt: Option<String>,
 ) -> Result<RetranscriptionStarted, String> {
 
     // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
@@ -874,6 +959,8 @@ pub async fn start_retranscription_command<R: Runtime>(
             language,
             model,
             provider,
+            qwen_asr_endpoint,
+            context_prompt,
         )
         .await;
 

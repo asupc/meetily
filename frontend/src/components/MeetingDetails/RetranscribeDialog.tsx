@@ -32,6 +32,13 @@ import {
   saveTerminologyPreferences,
 } from '@/lib/terminology-preferences';
 import {
+  buildQwenAsrContextPrompt,
+  DEFAULT_QWEN_ASR_ENDPOINT,
+  loadQwenAsrPreferences,
+  QwenAsrHealth,
+  saveQwenAsrPreferences,
+} from '@/lib/qwen-asr-preferences';
+import {
   composeProofreadMeetingContext,
   hasMeetingTerminology,
   readMeetingTerminology,
@@ -109,6 +116,11 @@ export function RetranscribeDialog({
     DEFAULT_TERMINOLOGY_PREFERENCES
   );
   const [meetingContextPrompt, setMeetingContextPrompt] = useState<string>('');
+  const [asrBackend, setAsrBackend] = useState<'builtin' | 'qwen_asr'>('builtin');
+  const [qwenAsrEndpoint, setQwenAsrEndpoint] = useState<string>(DEFAULT_QWEN_ASR_ENDPOINT);
+  const [qwenAsrHealth, setQwenAsrHealth] = useState<QwenAsrHealth | null>(null);
+  const [qwenAsrCheckError, setQwenAsrCheckError] = useState<string | null>(null);
+  const [checkingQwenAsr, setCheckingQwenAsr] = useState(false);
 
   const isProcessing = phase !== 'idle';
 
@@ -175,6 +187,12 @@ export function RetranscribeDialog({
         .catch(() => {
           // Ignore outside Tauri
         });
+
+      const qwenPrefs = loadQwenAsrPreferences();
+      setQwenAsrEndpoint(qwenPrefs.endpoint);
+      setAsrBackend(qwenPrefs.preferredEngine === 'qwen_asr' ? 'qwen_asr' : 'builtin');
+      setQwenAsrHealth(null);
+      setQwenAsrCheckError(null);
 
       // Fetch available models, global terminology preferences & per-meeting saved info
       fetchModels();
@@ -377,6 +395,34 @@ export function RetranscribeDialog({
     };
   }, [open, meetingId]);
 
+  const handleCheckQwenAsrHealth = async (endpointOverride?: string) => {
+    const targetEndpoint = (endpointOverride ?? qwenAsrEndpoint).trim() || DEFAULT_QWEN_ASR_ENDPOINT;
+    setCheckingQwenAsr(true);
+    setQwenAsrCheckError(null);
+    try {
+      const health = await invoke<QwenAsrHealth>('check_qwen_asr_health_command', {
+        endpoint: targetEndpoint,
+      });
+      setQwenAsrHealth(health);
+      if (!health.ready && !health.loading) {
+        setQwenAsrCheckError(health.error || '服务未就绪');
+      }
+    } catch (err: unknown) {
+      setQwenAsrHealth(null);
+      setQwenAsrCheckError(
+        typeof err === 'string' ? err : err instanceof Error ? err.message : String(err)
+      );
+    } finally {
+      setCheckingQwenAsr(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open && asrBackend === 'qwen_asr' && !isProcessing) {
+      void handleCheckQwenAsrHealth();
+    }
+  }, [open, asrBackend]);
+
   const handleStartRetranscription = async () => {
     if (!meetingFolderPath) {
       setError('未找到会议录音文件夹路径');
@@ -401,15 +447,31 @@ export function RetranscribeDialog({
       message: '正在准备转录任务…',
     });
 
+    saveQwenAsrPreferences({
+      endpoint: qwenAsrEndpoint,
+      preferredEngine: asrBackend === 'qwen_asr' ? 'qwen_asr' : 'whisper',
+    });
+
     try {
       const languageToSend = selectedLang === 'auto' ? null : selectedLang;
+      const isQwenAsr = asrBackend === 'qwen_asr';
+      const effectiveVocab = isQwenAsr ? buildEffectiveVocabulary(termPrefs) : null;
+      const qwenContextPrompt = isQwenAsr
+        ? buildQwenAsrContextPrompt({
+            meetingContext: meetingContextPrompt,
+            industryNames: effectiveVocab?.industryNames || [],
+            vocabularyTerms: effectiveVocab?.vocabulary || [],
+          })
+        : null;
 
       await invoke('start_retranscription_command', {
         meetingId,
         meetingFolderPath,
         language: languageToSend,
-        model: selectedModelDetails?.name || null,
-        provider: selectedModelDetails?.provider || null,
+        model: isQwenAsr ? (qwenAsrHealth?.model || 'Qwen/Qwen3-ASR-1.7B') : (selectedModelDetails?.name || null),
+        provider: isQwenAsr ? 'qwen_asr' : (selectedModelDetails?.provider || null),
+        qwenAsrEndpoint: isQwenAsr ? (qwenAsrEndpoint.trim() || DEFAULT_QWEN_ASR_ENDPOINT) : null,
+        contextPrompt: qwenContextPrompt && qwenContextPrompt.trim().length > 0 ? qwenContextPrompt : null,
       });
     } catch (err: unknown) {
       setPhase('idle');
@@ -554,6 +616,85 @@ export function RetranscribeDialog({
           )}
 
           {!isProcessing && !error && (
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-muted-foreground" />
+                <span className="text-sm font-medium">转录引擎</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAsrBackend('builtin')}
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                    asrBackend === 'builtin'
+                      ? 'border-blue-500 bg-blue-500/10 text-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  <div className="text-xs font-medium">内置模型</div>
+                  <div className="text-[11px] opacity-80">Whisper / Parakeet</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAsrBackend('qwen_asr')}
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                    asrBackend === 'qwen_asr'
+                      ? 'border-blue-500 bg-blue-500/10 text-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  <div className="text-xs font-medium">本地 Qwen3-ASR 1.7B</div>
+                  <div className="text-[11px] opacity-80">上下文与术语感知</div>
+                </button>
+              </div>
+              {asrBackend === 'qwen_asr' && (
+                <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={qwenAsrEndpoint}
+                      onChange={(e) => setQwenAsrEndpoint(e.target.value)}
+                      placeholder={DEFAULT_QWEN_ASR_ENDPOINT}
+                      className="flex-1 h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-xs shrink-0"
+                      onClick={() => handleCheckQwenAsrHealth()}
+                      disabled={checkingQwenAsr}
+                    >
+                      {checkingQwenAsr ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        '检测服务'
+                      )}
+                    </Button>
+                  </div>
+                  {qwenAsrHealth?.ready ? (
+                    <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                      已就绪 · {qwenAsrHealth.model}（{qwenAsrHealth.device}）
+                    </p>
+                  ) : qwenAsrHealth?.loading ? (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      模型正在加载到显存中（{qwenAsrHealth.model}），请稍候再点“检测服务”。
+                    </p>
+                  ) : qwenAsrCheckError ? (
+                    <p className="text-xs text-amber-700 dark:text-amber-400 break-words">
+                      未连接：{qwenAsrCheckError}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      请先运行项目内 services/qwen_asr_server/start_windows.bat 启动本地服务。
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isProcessing && !error && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Globe className="h-4 w-4 text-muted-foreground" />
@@ -577,7 +718,7 @@ export function RetranscribeDialog({
             </div>
           )}
 
-          {!isProcessing && !error && availableModels.length > 0 && (
+          {!isProcessing && !error && asrBackend === 'builtin' && availableModels.length > 0 && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-muted-foreground" />
@@ -598,7 +739,7 @@ export function RetranscribeDialog({
             </div>
           )}
 
-          {!isProcessing && !error && !loadingModels && availableModels.length === 0 && (
+          {!isProcessing && !error && asrBackend === 'builtin' && !loadingModels && availableModels.length === 0 && (
             <div className="rounded-lg border border-border bg-muted/50 p-3.5 space-y-2.5">
               <p className="text-sm text-foreground font-medium">尚未下载语音转录模型</p>
               <p className="text-xs text-muted-foreground">
@@ -619,11 +760,11 @@ export function RetranscribeDialog({
             </div>
           )}
 
-          {!isProcessing && !error && availableModels.length > 0 && (
+          {!isProcessing && !error && (asrBackend === 'qwen_asr' || availableModels.length > 0) && (
             <div className="pt-2 border-t border-border space-y-2.5">
               {meetingContextPrompt && (
                 <div className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-1.5 text-xs text-blue-700 dark:text-blue-300">
-                  已关联本次会议录入的主题与背景信息，将一并用于术语校对。
+                  {asrBackend === 'qwen_asr' ? '已关联本次会议录入的主题、背景与行业词表，将直接注入 Qwen3-ASR 声学解码上下文。' : '已关联本次会议录入的主题与背景信息，将一并用于术语校对。'}
                 </div>
               )}
               <TerminologySelector
@@ -671,7 +812,7 @@ export function RetranscribeDialog({
               <Button
                 onClick={handleStartRetranscription}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!meetingFolderPath || loadingModels || !selectedModelDetails || Boolean(busyOtherJob)}
+                disabled={!meetingFolderPath || Boolean(busyOtherJob) || (asrBackend === 'builtin' ? (loadingModels || !selectedModelDetails) : (!qwenAsrEndpoint.trim() || checkingQwenAsr))}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
                 {hasExistingTranscripts ? '开始重新转录' : '开始转录'}

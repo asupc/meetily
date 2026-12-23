@@ -1,27 +1,32 @@
 {
   "name": "标准会议纪要",
-  "description": "适用于一般会议的标准模板，聚焦关键结论与行动项。",
+  "description": "适用于日常工作与技术沟通的完整会议纪要，保留议题细节、决议、行动项与风险点。",
   "sections": [
     {
-      "title": "摘要",
-      "instruction": "用一段话对整场会议做简要的执行摘要。",
+      "title": "会议概览",
+      "instruction": "简明交代会议主题、讨论背景与核心达成结论（3-5 句话）。",
       "format": "paragraph"
     },
     {
+      "title": "核心议题与讨论明细",
+      "instruction": "按讨论议题逐项展开，不要过度压缩成一句概括。每个议题需包含：涉及的系统/模块/对象、核心问题与现状、讨论过程与不同观点、具体技术或业务细节（如接口、参数、规则、数据），以及该议题的阶段性结论。",
+      "format": "list"
+    },
+    {
       "title": "关键决议",
-      "instruction": "列出会议中做出的最重要决议。",
+      "instruction": "逐条列出会议中明确拍板或达成共识的决定、方案选型及变更点。",
       "format": "list"
     },
     {
       "title": "行动项",
-      "instruction": "列出所有已分配的任务及其负责人和截止日期，并在表格中始终附上对应的转录片段与时间戳。",
+      "instruction": "列出所有已分配或隐含的跟进任务，明确负责人、具体交付物与截止时间；若转录中未提负责人或截止时间，填“待确认”。",
       "format": "list",
-      "item_format": "| **Owner** | Task | Due | Reference Transcript Segment | Segment Time stamp |\n| --- | --- | --- | --- | --- |"
+      "item_format": "| 负责人 | 待办事项 | 截止时间 | 备注/原话参考 |\n| --- | --- | --- | --- |"
     },
     {
-      "title": "讨论要点",
-      "instruction": "概括主要讨论话题、关键论点和重要洞见。",
-      "format": "paragraph"
+      "title": "待确认问题与风险",
+      "instruction": "列出会上尚未定论的问题、存在分歧的点、外部依赖及潜在风险，方便会后跟进。",
+      "format": "list"
     }
   ]
 }
