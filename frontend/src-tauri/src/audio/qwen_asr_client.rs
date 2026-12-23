@@ -119,10 +119,41 @@ pub fn build_qwen_asr_context(base_context: Option<&str>, recent_transcript: &st
     parts.join("\n")
 }
 
+pub fn is_loopback_endpoint(endpoint: &str) -> bool {
+    let cleaned = endpoint
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let host = if cleaned.starts_with('[') {
+        cleaned
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+    } else {
+        cleaned.rsplit_once(':').map(|(h, _)| h).unwrap_or(cleaned)
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
+}
+
 pub fn build_http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    build_http_client_for_endpoint(DEFAULT_QWEN_ASR_ENDPOINT)
+}
+
+pub fn build_http_client_for_endpoint(endpoint: &str) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(180))
+        .timeout(Duration::from_secs(180));
+    if is_loopback_endpoint(endpoint) {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .map_err(|e| anyhow!("创建 Qwen3-ASR HTTP 客户端失败: {}", e))
 }
@@ -130,9 +161,13 @@ pub fn build_http_client() -> Result<reqwest::Client> {
 pub async fn check_qwen_asr_health(endpoint: Option<&str>) -> Result<QwenAsrHealth> {
     let base = normalize_endpoint(endpoint);
     let url = format!("{}/health", base);
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(8));
+    if is_loopback_endpoint(&base) {
+        builder = builder.no_proxy();
+    }
+    let client = builder
         .build()
         .map_err(|e| anyhow!("创建健康检查客户端失败: {}", e))?;
 
@@ -157,6 +192,31 @@ pub async fn check_qwen_asr_health(endpoint: Option<&str>) -> Result<QwenAsrHeal
     resp.json::<QwenAsrHealth>()
         .await
         .map_err(|e| anyhow!("解析 Qwen3-ASR 健康检查响应失败: {}", e))
+}
+
+pub async fn request_qwen_asr_shutdown(endpoint: Option<&str>) -> Result<()> {
+    let base = normalize_endpoint(endpoint);
+    let url = format!("{}/shutdown", base);
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(3));
+    if is_loopback_endpoint(&base) {
+        builder = builder.no_proxy();
+    }
+    let client = builder
+        .build()
+        .map_err(|e| anyhow!("创建停止请求客户端失败: {}", e))?;
+
+    let resp = client
+        .post(&url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("发送停止请求失败: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(anyhow!("停止接口返回 HTTP {}", resp.status()));
+    }
+    Ok(())
 }
 
 pub async fn transcribe_chunk_with_qwen_asr(
@@ -261,5 +321,14 @@ mod tests {
             normalize_endpoint(Some("http://127.0.0.1:9000/")),
             "http://127.0.0.1:9000"
         );
+    }
+
+    #[test]
+    fn test_is_loopback_endpoint() {
+        assert!(is_loopback_endpoint("http://127.0.0.1:8765"));
+        assert!(is_loopback_endpoint("http://localhost:8765/"));
+        assert!(is_loopback_endpoint("http://[::1]:8765"));
+        assert!(!is_loopback_endpoint("http://192.168.1.10:8765"));
+        assert!(!is_loopback_endpoint("https://asr.example.com"));
     }
 }

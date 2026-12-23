@@ -6,7 +6,8 @@
 //! automatic cleanup on app exit.
 
 use super::qwen_asr_client::{
-    check_qwen_asr_health, normalize_endpoint, QwenAsrHealth, DEFAULT_QWEN_ASR_ENDPOINT,
+    check_qwen_asr_health, is_loopback_endpoint, normalize_endpoint, request_qwen_asr_shutdown,
+    QwenAsrHealth, DEFAULT_QWEN_ASR_ENDPOINT,
 };
 use anyhow::{anyhow, Result};
 use log::{error, info};
@@ -52,6 +53,7 @@ struct QwenAsrRuntimeState {
     recent_logs: VecDeque<String>,
     active_endpoint: String,
     active_model: String,
+    cached_python: Option<(String, Vec<String>, String)>,
 }
 
 impl Default for QwenAsrRuntimeState {
@@ -64,7 +66,22 @@ impl Default for QwenAsrRuntimeState {
             recent_logs: VecDeque::with_capacity(MAX_LOG_LINES),
             active_endpoint: DEFAULT_QWEN_ASR_ENDPOINT.to_string(),
             active_model: DEFAULT_QWEN_ASR_MODEL.to_string(),
+            cached_python: None,
         }
+    }
+}
+
+impl QwenAsrRuntimeState {
+    fn push_log_locked(&mut self, line: impl Into<String>) {
+        let text = line.into();
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.recent_logs.len() >= MAX_LOG_LINES {
+            self.recent_logs.pop_front();
+        }
+        self.recent_logs.push_back(trimmed.to_string());
     }
 }
 
@@ -72,16 +89,8 @@ static QWEN_ASR_RUNTIME: LazyLock<Mutex<QwenAsrRuntimeState>> =
     LazyLock::new(|| Mutex::new(QwenAsrRuntimeState::default()));
 
 fn push_log(line: impl Into<String>) {
-    let text = line.into();
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return;
-    }
     if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
-        if state.recent_logs.len() >= MAX_LOG_LINES {
-            state.recent_logs.pop_front();
-        }
-        state.recent_logs.push_back(trimmed.to_string());
+        state.push_log_locked(line);
     }
 }
 
@@ -254,6 +263,21 @@ fn inspect_model_cache(models_dir: &Path, model_id: &str) -> (bool, u64) {
     (found_weights, total_bytes / (1024 * 1024))
 }
 
+fn get_or_detect_system_python() -> Option<(String, Vec<String>, String)> {
+    if let Ok(state) = QWEN_ASR_RUNTIME.lock() {
+        if let Some(cached) = state.cached_python.clone() {
+            return Some(cached);
+        }
+    }
+    let detected = detect_system_python();
+    if let Some(ref info) = detected {
+        if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
+            state.cached_python = Some(info.clone());
+        }
+    }
+    detected
+}
+
 fn check_managed_child_alive() -> bool {
     if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
         if let Some(child) = state.child.as_mut() {
@@ -262,6 +286,17 @@ fn check_managed_child_alive() -> bool {
                 Ok(Some(status)) => {
                     info!("Managed Qwen3-ASR process exited with status: {}", status);
                     state.child = None;
+                    if !status.success() {
+                        let msg = format!(
+                            "本地 Qwen3-ASR 服务进程已异常退出（退出码：{:?}），请展开日志查看详情。",
+                            status.code()
+                        );
+                        state.status_message = "本地 Qwen3-ASR 服务启动失败".to_string();
+                        if state.last_error.is_none() {
+                            state.last_error = Some(msg.clone());
+                        }
+                        state.push_log_locked(msg);
+                    }
                     return false;
                 }
                 Err(_) => {
@@ -276,20 +311,26 @@ fn check_managed_child_alive() -> bool {
 
 /// Synchronously terminate the managed Qwen3-ASR child process (safe to call on app exit).
 pub fn stop_managed_server_sync() {
-    if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
-        if let Some(mut child) = state.child.take() {
-            let pid = child.id();
-            info!("Stopping managed Qwen3-ASR server (pid={})...", pid);
-            #[cfg(target_os = "windows")]
-            {
-                let mut kill_cmd = Command::new("taskkill");
-                configure_hidden_command(&mut kill_cmd);
-                let _ = kill_cmd
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .output();
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+    let child_opt = if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
+        state.child.take()
+    } else {
+        None
+    };
+
+    if let Some(mut child) = child_opt {
+        let pid = child.id();
+        info!("Stopping managed Qwen3-ASR server (pid={})...", pid);
+        #[cfg(target_os = "windows")]
+        {
+            let mut kill_cmd = Command::new("taskkill");
+            configure_hidden_command(&mut kill_cmd);
+            let _ = kill_cmd
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .output();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
             state.status_message = "本地 Qwen3-ASR 服务已停止".to_string();
         }
     }
@@ -368,20 +409,37 @@ pub async fn get_qwen_asr_manager_status_command<R: Runtime>(
         .unwrap_or(DEFAULT_QWEN_ASR_MODEL)
         .to_string();
 
-    let py_info = tokio::task::spawn_blocking(detect_system_python)
+    let root_for_fs = root.clone();
+    let model_for_fs = target_model.clone();
+    let (py_info, venv_ready, model_downloaded, model_size_mb) =
+        tokio::task::spawn_blocking(move || {
+            let py_info = get_or_detect_system_python();
+            let venv_python = get_venv_python_path(&root_for_fs);
+            let venv_ready = venv_python.exists() && root_for_fs.join(DEPS_MARKER_FILE).exists();
+            let (model_downloaded, model_size_mb) =
+                inspect_model_cache(&get_models_cache_dir(&root_for_fs), &model_for_fs);
+            (py_info, venv_ready, model_downloaded, model_size_mb)
+        })
         .await
-        .ok()
-        .flatten();
-    let venv_python = get_venv_python_path(&root);
-    let venv_ready = venv_python.exists() && root.join(DEPS_MARKER_FILE).exists();
-    let (model_downloaded, model_size_mb) =
-        inspect_model_cache(&get_models_cache_dir(&root), &target_model);
+        .map_err(|e| format!("检测本地 Qwen3-ASR 状态失败: {}", e))?;
 
     let managed_running = check_managed_child_alive();
     let health = check_qwen_asr_health(Some(&target_endpoint)).await.ok();
 
     let (busy_action, status_message, last_error, recent_logs) =
-        if let Ok(state) = QWEN_ASR_RUNTIME.lock() {
+        if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
+            if state.busy_action.is_none() {
+                if let Some(ref h) = health {
+                    if h.ready {
+                        state.status_message =
+                            format!("本地 Qwen3-ASR 服务已就绪（{} · {}）", h.model, h.device);
+                        state.last_error = None;
+                    } else if let Some(ref err) = h.error {
+                        state.status_message = "本地 Qwen3-ASR 模型加载失败".to_string();
+                        state.last_error = Some(err.clone());
+                    }
+                }
+            }
             (
                 state.busy_action.clone(),
                 state.status_message.clone(),
@@ -451,7 +509,7 @@ pub async fn setup_and_download_qwen_asr_command<R: Runtime>(
             materialize_server_files(&root)?;
             push_log(format!("已释放内置服务脚本至: {}", root.display()));
 
-            let (py_prog, py_prefix, py_ver) = detect_system_python().ok_or_else(|| {
+            let (py_prog, py_prefix, py_ver) = get_or_detect_system_python().ok_or_else(|| {
                 anyhow!("未检测到系统 Python 3（建议安装 Python 3.10–3.12 并勾选 Add to PATH）。")
             })?;
             push_log(format!("检测到系统 Python: {}", py_ver));
@@ -551,7 +609,7 @@ pub async fn setup_and_download_qwen_asr_command<R: Runtime>(
                     error!("Qwen3-ASR setup/download failed: {}", e);
                     state.status_message = "环境初始化或模型下载失败".to_string();
                     state.last_error = Some(e.to_string());
-                    push_log(format!("错误: {}", e));
+                    state.push_log_locked(format!("错误: {}", e));
                 }
             }
         }
@@ -602,10 +660,13 @@ pub async fn start_qwen_asr_server_command<R: Runtime>(
         return Err("尚未初始化 Qwen3-ASR 本地环境，请先点击「初始化环境并下载模型」。".to_string());
     }
 
-    // Stop any previous managed child first
+    // Stop any previous managed child (and any orphaned local server on this port) first
     stop_managed_server_sync();
-
     let (host, port) = parse_host_port(&target_endpoint);
+    if is_loopback_endpoint(&target_endpoint) {
+        let _ = tokio::task::spawn_blocking(move || terminate_orphaned_qwen_server_processes(port))
+            .await;
+    }
     let models_dir = get_models_cache_dir(&root);
 
     let mut cmd = Command::new(&venv_python);
@@ -640,7 +701,7 @@ pub async fn start_qwen_asr_server_command<R: Runtime>(
         state.active_model = target_model.clone();
         state.last_error = None;
         state.status_message = format!("正在启动本地 Qwen3-ASR 服务并加载 {}…", target_model);
-        push_log(format!(
+        state.push_log_locked(format!(
             "已启动本地 Qwen3-ASR 服务 ({}:{}, 模型: {})",
             host, port, target_model
         ));
@@ -667,6 +728,9 @@ pub async fn start_qwen_asr_server_command<R: Runtime>(
                 emit_manager_update(&app_err);
             }
         }
+        // When stderr closes, check if the child exited and notify the frontend.
+        let _ = check_managed_child_alive();
+        emit_manager_update(&app_err);
     });
 
     // Brief grace period so uvicorn binds its socket before returning status
@@ -674,9 +738,137 @@ pub async fn start_qwen_asr_server_command<R: Runtime>(
     get_qwen_asr_manager_status_command(app, Some(target_endpoint), Some(target_model)).await
 }
 
+/// Find and terminate any orphaned local Meetily `qwen_asr_server/server.py` processes
+/// listening on `port` (for example, left over from a previous app session).
+fn terminate_orphaned_qwen_server_processes(port: u16) -> usize {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::new().with_cmd(UpdateKind::Always),
+    );
+
+    let port_str = port.to_string();
+    let mut pids_to_kill: Vec<u32> = Vec::new();
+
+    for (pid, proc_info) in sys.processes() {
+        let cmd_joined = proc_info
+            .cmd()
+            .iter()
+            .map(|s| s.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let lower = cmd_joined.to_lowercase();
+        let is_qwen_server = lower.contains("qwen_asr_server") && lower.contains("server.py");
+        let matches_port = cmd_joined.contains(&format!("--port {}", port_str))
+            || cmd_joined.contains(&format!("--port={}", port_str))
+            || (port == 8765 && !lower.contains("--port"));
+        if is_qwen_server && matches_port {
+            pids_to_kill.push(pid.as_u32());
+        }
+    }
+
+    let mut killed = 0usize;
+    for pid in pids_to_kill {
+        info!(
+            "Terminating orphaned Qwen3-ASR server process (pid={}) on port {}",
+            pid, port
+        );
+        #[cfg(target_os = "windows")]
+        {
+            let mut kill_cmd = Command::new("taskkill");
+            configure_hidden_command(&mut kill_cmd);
+            if kill_cmd
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+            {
+                killed += 1;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) {
+                if p.kill() {
+                    killed += 1;
+                }
+            }
+        }
+    }
+    killed
+}
+
 #[tauri::command]
-pub async fn stop_qwen_asr_server_command<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    stop_managed_server_sync();
+pub async fn stop_qwen_asr_server_command<R: Runtime>(
+    app: AppHandle<R>,
+    endpoint: Option<String>,
+) -> Result<(), String> {
+    let fallback_endpoint = if let Ok(state) = QWEN_ASR_RUNTIME.lock() {
+        state.active_endpoint.clone()
+    } else {
+        DEFAULT_QWEN_ASR_ENDPOINT.to_string()
+    };
+    let target_endpoint = match endpoint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ep) => normalize_endpoint(Some(ep)),
+        None => normalize_endpoint(Some(&fallback_endpoint)),
+    };
+
+    // 1. Stop any child process tracked by this app session
+    tokio::task::spawn_blocking(stop_managed_server_sync)
+        .await
+        .map_err(|e| format!("停止本地 Qwen3-ASR 服务失败：{}", e))?;
+
+    // 2. If a loopback server is still responding (e.g. orphaned process from a previous session),
+    // try graceful /shutdown first, then terminate matching orphaned qwen_asr_server processes.
+    if is_loopback_endpoint(&target_endpoint)
+        && check_qwen_asr_health(Some(&target_endpoint)).await.is_ok()
+    {
+        let _ = request_qwen_asr_shutdown(Some(&target_endpoint)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+
+        if check_qwen_asr_health(Some(&target_endpoint)).await.is_ok() {
+            let (_, port) = parse_host_port(&target_endpoint);
+            let _ = tokio::task::spawn_blocking(move || {
+                terminate_orphaned_qwen_server_processes(port)
+            })
+            .await;
+        }
+    }
+
+    // 3. Wait briefly for the socket to release and confirm the server is actually down
+    let mut still_running = false;
+    if is_loopback_endpoint(&target_endpoint) {
+        still_running = true;
+        for _ in 0..12 {
+            if check_qwen_asr_health(Some(&target_endpoint)).await.is_err() {
+                still_running = false;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    }
+
+    if still_running {
+        let msg = format!(
+            "未能停止 {} 上的 Qwen3-ASR 服务（可能是外部手动启动的进程），请手动关闭后再试。",
+            target_endpoint
+        );
+        if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
+            state.last_error = Some(msg.clone());
+            state.push_log_locked(msg.clone());
+        }
+        emit_manager_update(&app);
+        return Err(msg);
+    }
+
+    if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
+        state.status_message = "本地 Qwen3-ASR 服务已停止".to_string();
+        state.last_error = None;
+        state.push_log_locked("已停止本地 Qwen3-ASR 服务");
+    }
     emit_manager_update(&app);
     Ok(())
 }
@@ -736,5 +928,24 @@ mod tests {
         assert!(!found_other);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_push_log_locked_does_not_deadlock_and_caps_buffer() {
+        let mut state = QWEN_ASR_RUNTIME.lock().unwrap();
+        state.recent_logs.clear();
+        for i in 0..(MAX_LOG_LINES + 5) {
+            state.push_log_locked(format!("line-{}", i));
+        }
+        assert_eq!(state.recent_logs.len(), MAX_LOG_LINES);
+        assert_eq!(
+            state.recent_logs.front().map(String::as_str),
+            Some("line-5")
+        );
+        assert_eq!(
+            state.recent_logs.back().map(String::as_str),
+            Some("line-64")
+        );
+        state.recent_logs.clear();
     }
 }

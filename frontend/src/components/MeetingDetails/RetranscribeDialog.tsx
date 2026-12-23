@@ -451,7 +451,11 @@ export function RetranscribeDialog({
       });
       setQwenManagerStatus(status);
       setQwenAsrHealth(status.health);
-      toast.success('已启动内置 Qwen3-ASR 服务，正在加载模型到显存…');
+      if (status.health?.ready) {
+        toast.success('内置 Qwen3-ASR 服务已就绪');
+      } else {
+        toast.success('已启动内置 Qwen3-ASR 服务，正在加载模型到显存…');
+      }
     } catch (err: unknown) {
       const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
       setQwenAsrCheckError(msg);
@@ -470,10 +474,11 @@ export function RetranscribeDialog({
   // Auto-poll while built-in Qwen3-ASR server is starting/loading or downloading
   useEffect(() => {
     if (!open || asrBackend !== 'qwen_asr' || isProcessing) return;
+    const hasHealthError = Boolean(qwenAsrHealth && !qwenAsrHealth.ready && !qwenAsrHealth.loading);
     const isTransitional = Boolean(
       qwenManagerStatus?.busy_action ||
       qwenAsrHealth?.loading ||
-      (qwenManagerStatus?.managed_running && !qwenAsrHealth?.ready)
+      (qwenManagerStatus?.managed_running && !qwenAsrHealth?.ready && !hasHealthError)
     );
     if (!isTransitional) return;
 
@@ -744,6 +749,10 @@ export function RetranscribeDialog({
                   {qwenAsrHealth?.ready ? (
                     <p className="text-xs text-emerald-700 dark:text-emerald-400">
                       已就绪 · {qwenAsrHealth.model}（{qwenAsrHealth.device}）
+                    </p>
+                  ) : qwenAsrHealth && !qwenAsrHealth.loading ? (
+                    <p className="text-xs text-red-600 dark:text-red-400">
+                      模型加载失败：{qwenAsrHealth.error || '未知错误'}
                     </p>
                   ) : qwenAsrHealth?.loading || qwenManagerStatus?.managed_running ? (
                     <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">

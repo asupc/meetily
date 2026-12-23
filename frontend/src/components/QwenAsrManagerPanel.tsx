@@ -38,6 +38,14 @@ interface QwenAsrManagerPanelProps {
   onStatusChange?: (status: QwenAsrManagerStatus | null) => void;
 }
 
+interface QwenAsrManagerUpdatePayload {
+  busy_action: string | null;
+  status_message: string;
+  last_error: string | null;
+  recent_logs: string[];
+  managed_running: boolean;
+}
+
 export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps) {
   const initialPrefs = loadQwenAsrPreferences();
   const [endpoint, setEndpoint] = useState<string>(initialPrefs.endpoint);
@@ -50,6 +58,10 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
   const [actionLoading, setActionLoading] = useState<'start' | 'stop' | 'delete' | null>(null);
   const [showLogs, setShowLogs] = useState(false);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
+  const onStatusChangeRef = useRef(onStatusChange);
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
 
   const refreshStatus = useCallback(
     async (opts?: { endpoint?: string; modelId?: string; silent?: boolean }) => {
@@ -64,7 +76,7 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
           modelId: targetModel,
         });
         setStatus(res);
-        onStatusChange?.(res);
+        onStatusChangeRef.current?.(res);
         if (res.busy_action) {
           setShowLogs(true);
         }
@@ -76,7 +88,7 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
         }
       }
     },
-    [endpoint, modelId, onStatusChange]
+    [endpoint, modelId]
   );
 
   // Initial fetch + refresh when modelId changes
@@ -84,13 +96,42 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
     void refreshStatus();
   }, [modelId]);
 
-  // Listen to backend manager updates (logs / stage transitions)
+  // Listen to backend manager updates (logs / stage transitions) without causing a /health feedback loop
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
     let disposed = false;
 
-    listen('qwen-asr-manager-update', () => {
-      if (!disposed) {
+    listen<QwenAsrManagerUpdatePayload>('qwen-asr-manager-update', (event) => {
+      if (disposed) return;
+      const payload = event.payload;
+      let shouldFullRefresh = false;
+
+      setStatus((prev) => {
+        if (!prev) {
+          shouldFullRefresh = true;
+          return prev;
+        }
+        const finishedBusyTask = Boolean(prev.busy_action) && !payload.busy_action;
+        const runningChanged = prev.managed_running !== payload.managed_running;
+        if (finishedBusyTask || runningChanged) {
+          shouldFullRefresh = true;
+        }
+        const next: QwenAsrManagerStatus = {
+          ...prev,
+          busy_action: payload.busy_action,
+          status_message: payload.status_message,
+          last_error: payload.last_error,
+          recent_logs: payload.recent_logs,
+          managed_running: payload.managed_running,
+        };
+        onStatusChangeRef.current?.(next);
+        return next;
+      });
+
+      if (payload.busy_action) {
+        setShowLogs(true);
+      }
+      if (shouldFullRefresh) {
         void refreshStatus({ silent: true });
       }
     })
@@ -111,11 +152,13 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
     };
   }, [refreshStatus]);
 
+  const hasHealthError = Boolean(status?.health && !status.health.ready && !status.health.loading);
+
   // Poll health/status periodically while downloading, installing, or loading model into VRAM
   const shouldPoll = Boolean(
     status?.busy_action ||
       status?.health?.loading ||
-      (status?.managed_running && !status?.health?.ready)
+      (status?.managed_running && !status?.health?.ready && !hasHealthError)
   );
 
   useEffect(() => {
@@ -136,7 +179,6 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
   const handleModelChange = (nextModel: string) => {
     setModelId(nextModel);
     saveQwenAsrPreferences({ modelId: nextModel, preferredEngine: 'qwen_asr' });
-    void refreshStatus({ modelId: nextModel });
   };
 
   const handleSourceChange = (nextSource: QwenAsrDownloadSource) => {
@@ -174,8 +216,12 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
         source: downloadSource,
       });
       setStatus(res);
-      onStatusChange?.(res);
-      toast.success('已启动内置 Qwen3-ASR 服务，正在加载模型到显存…');
+      onStatusChangeRef.current?.(res);
+      if (res.health?.ready) {
+        toast.success('内置 Qwen3-ASR 服务已就绪');
+      } else {
+        toast.success('已启动内置 Qwen3-ASR 服务，正在加载模型到显存…');
+      }
     } catch (err: unknown) {
       const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
       toast.error(msg);
@@ -187,12 +233,14 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
   const handleStopServer = async () => {
     setActionLoading('stop');
     try {
-      await invoke('stop_qwen_asr_server_command');
+      const targetEndpoint = endpoint.trim() || DEFAULT_QWEN_ASR_ENDPOINT;
+      await invoke('stop_qwen_asr_server_command', { endpoint: targetEndpoint });
       toast.info('已停止内置 Qwen3-ASR 服务');
-      await refreshStatus({ silent: true });
+      await refreshStatus({ endpoint: targetEndpoint, silent: true });
     } catch (err: unknown) {
       const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
       toast.error(msg);
+      await refreshStatus({ silent: true });
     } finally {
       setActionLoading(null);
     }
@@ -215,7 +263,10 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
   const isBusy = Boolean(status?.busy_action);
   const isRunning = Boolean(status?.managed_running || status?.health?.ready || status?.health?.loading);
   const isReady = Boolean(status?.health?.ready);
-  const isLoadingModel = Boolean(status?.health?.loading || (status?.managed_running && !isReady));
+  const isLoadingModel = Boolean(
+    status?.health?.loading || (status?.managed_running && !isReady && !hasHealthError)
+  );
+  const isInitialChecking = status === null && refreshing;
 
   return (
     <div className="pt-4 border-t border-border space-y-4">
@@ -224,7 +275,12 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
         <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
           <div className="text-[11px] text-muted-foreground">运行环境</div>
           <div className="mt-0.5 text-xs font-medium flex items-center gap-1.5">
-            {status?.venv_ready ? (
+            {isInitialChecking ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground shrink-0" />
+                <span className="text-muted-foreground">检测中…</span>
+              </>
+            ) : status?.venv_ready ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <span className="text-emerald-700 dark:text-emerald-400">依赖已就绪</span>
@@ -245,7 +301,12 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
         <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
           <div className="text-[11px] text-muted-foreground">本地模型</div>
           <div className="mt-0.5 text-xs font-medium flex items-center gap-1.5">
-            {status?.model_downloaded ? (
+            {isInitialChecking ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground shrink-0" />
+                <span className="text-muted-foreground">检测中…</span>
+              </>
+            ) : status?.model_downloaded ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <span className="text-emerald-700 dark:text-emerald-400">
@@ -261,12 +322,22 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
         <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
           <div className="text-[11px] text-muted-foreground">服务状态</div>
           <div className="mt-0.5 text-xs font-medium flex items-center gap-1.5">
-            {isReady ? (
+            {isInitialChecking ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground shrink-0" />
+                <span className="text-muted-foreground">检测中…</span>
+              </>
+            ) : isReady ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <span className="text-emerald-700 dark:text-emerald-400">
                   运行中（{status?.health?.device || 'ready'}）
                 </span>
+              </>
+            ) : hasHealthError ? (
+              <>
+                <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                <span className="text-red-600 dark:text-red-400">模型加载失败</span>
               </>
             ) : isLoadingModel ? (
               <>

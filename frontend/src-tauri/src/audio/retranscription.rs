@@ -387,7 +387,10 @@ async fn run_retranscription<R: Runtime>(
             "Connected to local Qwen3-ASR server at {} (model={}, device={})",
             ep, health.model, health.device
         );
-        Some((super::qwen_asr_client::build_http_client()?, ep))
+        Some((
+            super::qwen_asr_client::build_http_client_for_endpoint(&ep)?,
+            ep,
+        ))
     } else {
         None
     };
