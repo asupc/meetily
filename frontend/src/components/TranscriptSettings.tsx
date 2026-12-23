@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
-import { Eye, EyeOff, Lock, Unlock, Cpu, CheckCircle2, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, Lock, Unlock, Cpu, CheckCircle2, Sparkles, Loader2, RefreshCw } from 'lucide-react';
 import { ModelManager } from './WhisperModelManager';
 import { TerminologySelector } from './TerminologySelector';
 import {
@@ -13,6 +13,12 @@ import {
     loadTerminologyPreferences,
     saveTerminologyPreferences,
 } from '@/lib/terminology-preferences';
+import {
+    DEFAULT_QWEN_ASR_ENDPOINT,
+    QwenAsrHealth,
+    loadQwenAsrPreferences,
+    saveQwenAsrPreferences,
+} from '@/lib/qwen-asr-preferences';
 
 export interface TranscriptModelProps {
     provider: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
@@ -40,9 +46,18 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     const [showApiKey, setShowApiKey] = useState<boolean>(false);
     const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(true);
     const [isLockButtonVibrating, setIsLockButtonVibrating] = useState<boolean>(false);
-    const [uiProvider, setUiProvider] = useState<TranscriptModelProps['provider']>(
-        transcriptModelConfig.provider === 'parakeet' ? 'localWhisper' : transcriptModelConfig.provider
-    );
+    type UiProvider = TranscriptModelProps['provider'] | 'qwen_asr';
+    const [uiProvider, setUiProvider] = useState<UiProvider>(() => {
+        const qwenPrefs = loadQwenAsrPreferences();
+        if (qwenPrefs.preferredEngine === 'qwen_asr') {
+            return 'qwen_asr';
+        }
+        return transcriptModelConfig.provider === 'parakeet' ? 'localWhisper' : transcriptModelConfig.provider;
+    });
+    const [qwenAsrEndpoint, setQwenAsrEndpoint] = useState<string>(() => loadQwenAsrPreferences().endpoint);
+    const [qwenAsrHealth, setQwenAsrHealth] = useState<QwenAsrHealth | null>(null);
+    const [qwenAsrError, setQwenAsrError] = useState<string | null>(null);
+    const [checkingQwenAsr, setCheckingQwenAsr] = useState<boolean>(false);
     const [termPrefs, setTermPrefs] = useState<TerminologyPreferences>(DEFAULT_TERMINOLOGY_PREFERENCES);
     const [termSavedHint, setTermSavedHint] = useState<boolean>(false);
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -69,10 +84,41 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
         }, 350);
     };
 
-    // Sync uiProvider when backend config changes (e.g., after model selection or initial load)
+    const checkQwenAsrHealth = async (endpointOverride?: string) => {
+        const target = (endpointOverride ?? qwenAsrEndpoint).trim() || DEFAULT_QWEN_ASR_ENDPOINT;
+        setCheckingQwenAsr(true);
+        setQwenAsrError(null);
+        try {
+            const health = await invoke<QwenAsrHealth>('check_qwen_asr_health_command', {
+                endpoint: target,
+            });
+            setQwenAsrHealth(health);
+            if (!health.ready && !health.loading) {
+                setQwenAsrError(health.error || '服务未就绪');
+            }
+        } catch (err: unknown) {
+            setQwenAsrHealth(null);
+            setQwenAsrError(typeof err === 'string' ? err : err instanceof Error ? err.message : String(err));
+        } finally {
+            setCheckingQwenAsr(false);
+        }
+    };
+
+    // Sync uiProvider when backend config changes (unless user explicitly selected Qwen3-ASR)
     useEffect(() => {
+        const qwenPrefs = loadQwenAsrPreferences();
+        if (qwenPrefs.preferredEngine === 'qwen_asr') {
+            setUiProvider('qwen_asr');
+            return;
+        }
         setUiProvider(transcriptModelConfig.provider === 'parakeet' ? 'localWhisper' : transcriptModelConfig.provider);
     }, [transcriptModelConfig.provider]);
+
+    useEffect(() => {
+        if (uiProvider === 'qwen_asr') {
+            void checkQwenAsrHealth();
+        }
+    }, [uiProvider]);
 
     useEffect(() => {
         if (transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'parakeet') {
@@ -142,13 +188,22 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         </div>
                     </div>
 
-                    {transcriptModelConfig.provider === 'localWhisper' && transcriptModelConfig.model && (
+                    {uiProvider === 'qwen_asr' ? (
                         <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-blue-700 dark:text-blue-300 shrink-0">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                                当前生效：{PROVIDER_DISPLAY_NAMES[transcriptModelConfig.provider]} · {transcriptModelConfig.model}
+                                当前生效：本地 Qwen3-ASR · {qwenAsrHealth?.model ? qwenAsrHealth.model.split('/').pop() : '1.7B'}
                             </span>
                         </div>
+                    ) : (
+                        transcriptModelConfig.provider === 'localWhisper' && transcriptModelConfig.model && (
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-blue-700 dark:text-blue-300 shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                    当前生效：{PROVIDER_DISPLAY_NAMES[transcriptModelConfig.provider]} · {transcriptModelConfig.model}
+                                </span>
+                            </div>
+                        )
                     )}
                 </div>
 
@@ -161,8 +216,19 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                             <Select
                                 value={uiProvider}
                                 onValueChange={(value) => {
-                                    const provider = value as TranscriptModelProps['provider'];
+                                    const provider = value as UiProvider;
                                     setUiProvider(provider);
+                                    if (provider === 'qwen_asr') {
+                                        saveQwenAsrPreferences({
+                                            endpoint: qwenAsrEndpoint,
+                                            preferredEngine: 'qwen_asr',
+                                        });
+                                        return;
+                                    }
+                                    saveQwenAsrPreferences({
+                                        endpoint: qwenAsrEndpoint,
+                                        preferredEngine: 'whisper',
+                                    });
                                     if (provider !== 'localWhisper' && provider !== 'parakeet') {
                                         fetchApiKey(provider);
                                     }
@@ -173,6 +239,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="localWhisper">🏠 本地 Whisper（高精度，支持中文）</SelectItem>
+                                    <SelectItem value="qwen_asr">🧠 本地 Qwen3-ASR 1.7B（上下文与术语感知）</SelectItem>
                                     {/* <SelectItem value="deepgram">☁️ Deepgram（备用）</SelectItem>
                                     <SelectItem value="elevenLabs">☁️ ElevenLabs</SelectItem>
                                     <SelectItem value="groq">☁️ Groq</SelectItem>
@@ -180,7 +247,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 </SelectContent>
                             </Select>
 
-                            {uiProvider !== 'localWhisper' && uiProvider !== 'parakeet' && (
+                            {uiProvider !== 'localWhisper' && uiProvider !== 'parakeet' && uiProvider !== 'qwen_asr' && (
                                 <Select
                                     value={transcriptModelConfig.model}
                                     onValueChange={(value) => {
@@ -201,7 +268,65 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         </div>
                     </div>
 
-                    {requiresApiKey && (
+                    {uiProvider === 'qwen_asr' && (
+                        <div className="max-w-xl pt-3 border-t border-border space-y-3">
+                            <div>
+                                <Label className="block text-sm font-medium text-foreground mb-1.5">
+                                    本地 Qwen3-ASR 服务地址
+                                </Label>
+                                <div className="flex items-center gap-2">
+                                    <Input
+                                        type="text"
+                                        value={qwenAsrEndpoint}
+                                        onChange={(e) => {
+                                            const nextEndpoint = e.target.value;
+                                            setQwenAsrEndpoint(nextEndpoint);
+                                            saveQwenAsrPreferences({
+                                                endpoint: nextEndpoint,
+                                                preferredEngine: 'qwen_asr',
+                                            });
+                                        }}
+                                        placeholder={DEFAULT_QWEN_ASR_ENDPOINT}
+                                        className="flex-1"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => checkQwenAsrHealth()}
+                                        disabled={checkingQwenAsr}
+                                        className="shrink-0"
+                                    >
+                                        {checkingQwenAsr ? (
+                                            <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                                        ) : (
+                                            <RefreshCw className="w-4 h-4 mr-1.5" />
+                                        )}
+                                        检测服务
+                                    </Button>
+                                </div>
+                            </div>
+
+                            {qwenAsrHealth?.ready ? (
+                                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                                    已连接就绪 · 模型：{qwenAsrHealth.model}（设备：{qwenAsrHealth.device}）
+                                </div>
+                            ) : qwenAsrHealth?.loading ? (
+                                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                                    模型正在加载到显存中（{qwenAsrHealth.model}），请稍候再点“检测服务”。
+                                </div>
+                            ) : qwenAsrError ? (
+                                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 break-words">
+                                    未连接到本地服务：{qwenAsrError}
+                                </div>
+                            ) : null}
+
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                                请先运行项目目录中的 <code className="px-1 py-0.5 rounded bg-muted text-foreground">services\qwen_asr_server\start_windows.bat</code> 启动本地推理服务。转录时会自动将下方配置的行业词表、会议主题背景与前文上下文直接注入声学解码，提升短读与异读术语准确率。
+                            </p>
+                        </div>
+                    )}
+
+                    {requiresApiKey && uiProvider !== 'qwen_asr' && (
                         <div className="max-w-xl pt-3 border-t border-border">
                             <Label className="block text-sm font-medium text-foreground mb-2">
                                 API 密钥
