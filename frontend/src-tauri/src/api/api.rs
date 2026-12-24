@@ -574,9 +574,9 @@ pub async fn api_save_model_config<R: Runtime>(
         return Err(e.to_string());
     }
 
-    // Skip API key saving for custom-openai provider (it uses customOpenAIConfig JSON instead)
+    // Skip API key saving for custom providers (they use customOpenAIConfig JSON instead)
     if let Some(key) = api_key {
-        if !key.is_empty() && provider != "custom-openai" {
+        if !key.is_empty() && provider != "custom-openai" && provider != "custom-anthropic" {
             log_info!("🔑 API key provided, saving...");
             if let Err(e) = SettingsRepository::save_api_key(pool, &provider, &key).await {
                 log_error!("❌ Failed to save API key: {}", e);
@@ -1191,14 +1191,27 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     .map_err(|error| format!("Failed to open URL: {error}"))?
 }
 
-// ===== CUSTOM OPENAI API COMMANDS =====
+// ===== CUSTOM LLM SERVICE API COMMANDS (OPENAI & ANTHROPIC PROTOCOLS) =====
 
-/// Saves the custom OpenAI configuration
-/// This configuration is stored as JSON and includes endpoint, apiKey, model, and optional parameters
+fn normalize_custom_protocol(protocol: Option<&str>) -> Result<String, String> {
+    match protocol.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok("openai".to_string()),
+        Some(raw) if raw.eq_ignore_ascii_case("openai") => Ok("openai".to_string()),
+        Some(raw) if raw.eq_ignore_ascii_case("anthropic") => Ok("anthropic".to_string()),
+        Some(other) => Err(format!(
+            "不支持的接口协议 '{}'，仅支持 openai 或 anthropic",
+            other
+        )),
+    }
+}
+
+/// Saves the custom LLM service configuration (OpenAI or Anthropic protocol)
+/// Stored as JSON and includes protocol, endpoint, apiKey, model, and optional parameters
 #[tauri::command]
 pub async fn api_save_custom_openai_config<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
+    protocol: Option<String>,
     endpoint: String,
     api_key: Option<String>,
     model: String,
@@ -1206,8 +1219,10 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     temperature: Option<f32>,
     top_p: Option<f32>,
 ) -> Result<serde_json::Value, String> {
+    let normalized_protocol = normalize_custom_protocol(protocol.as_deref())?;
     log_info!(
-        "Custom OpenAI config save requested; endpoint_origin={}, model={}",
+        "Custom LLM config save requested; protocol={}, endpoint_origin={}, model={}",
+        normalized_protocol,
         url_origin_for_log(&endpoint),
         model
     );
@@ -1221,14 +1236,18 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     }
 
     // Validate endpoint URL format
-    if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
+    if !endpoint.trim().starts_with("http://") && !endpoint.trim().starts_with("https://") {
         return Err("端点 URL 必须以 http:// 或 https:// 开头".to_string());
     }
 
     // Validate optional numeric parameters
     if let Some(temp) = temperature {
-        if !(0.0..=2.0).contains(&temp) {
-            return Err("温度（Temperature）必须在 0.0 到 2.0 之间".to_string());
+        let max_temp = if normalized_protocol == "anthropic" { 1.0 } else { 2.0 };
+        if !(0.0..=max_temp).contains(&temp) {
+            return Err(format!(
+                "温度（Temperature）必须在 0.0 到 {:.1} 之间",
+                max_temp
+            ));
         }
     }
     if let Some(top) = top_p {
@@ -1243,6 +1262,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     }
 
     let config = CustomOpenAIConfig {
+        protocol: normalized_protocol,
         endpoint: endpoint.trim().to_string(),
         api_key: api_key.filter(|k| !k.trim().is_empty()),
         model: model.trim().to_string(),
@@ -1256,22 +1276,23 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     match SettingsRepository::save_custom_openai_config(pool, &config).await {
         Ok(()) => {
             log_info!(
-                "Custom OpenAI config saved; endpoint_origin={}",
+                "Custom LLM config saved; protocol={}, endpoint_origin={}",
+                config.protocol,
                 url_origin_for_log(&config.endpoint)
             );
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "自定义 OpenAI 配置已保存"
+                "message": "自定义模型配置已保存"
             }))
         }
         Err(e) => {
-            log_error!("Failed to save custom OpenAI config");
-            Err(format!("保存自定义 OpenAI 配置失败：{}", e))
+            log_error!("Failed to save custom LLM config");
+            Err(format!("保存自定义模型配置失败：{}", e))
         }
     }
 }
 
-/// Gets the custom OpenAI configuration
+/// Gets the custom LLM service configuration
 #[tauri::command]
 pub async fn api_get_custom_openai_config<R: Runtime>(
     _app: AppHandle<R>,
@@ -1285,67 +1306,94 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
         Ok(config) => {
             if let Some(config) = &config {
                 log_info!(
-                    "Custom OpenAI config loaded; endpoint_origin={}, model={}",
+                    "Custom LLM config loaded; protocol={}, endpoint_origin={}, model={}",
+                    config.protocol,
                     url_origin_for_log(&config.endpoint),
                     config.model
                 );
             } else {
-                log_info!("No custom OpenAI config found");
+                log_info!("No custom LLM config found");
             }
             Ok(config)
         }
         Err(e) => {
-            log_error!("❌ Failed to get custom OpenAI config: {}", e);
-            Err(format!("读取自定义 OpenAI 配置失败：{}", e))
+            log_error!("❌ Failed to get custom LLM config: {}", e);
+            Err(format!("读取自定义模型配置失败：{}", e))
         }
     }
 }
 
-/// Tests the connection to a custom OpenAI-compatible endpoint
+/// Tests the connection to a custom OpenAI or Anthropic endpoint
 /// Makes a minimal request to verify the endpoint is reachable and responds correctly
 #[tauri::command]
 pub async fn api_test_custom_openai_connection<R: Runtime>(
     _app: AppHandle<R>,
+    protocol: Option<String>,
     endpoint: String,
     api_key: Option<String>,
     model: String,
 ) -> Result<serde_json::Value, String> {
+    let normalized_protocol = normalize_custom_protocol(protocol.as_deref())?;
     let endpoint_origin = url_origin_for_log(&endpoint);
     log_info!(
-        "Custom OpenAI connection test requested; endpoint_origin={}, model={}",
+        "Custom LLM connection test requested; protocol={}, endpoint_origin={}, model={}",
+        normalized_protocol,
         endpoint_origin,
         model
     );
 
-    if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
+    if !endpoint.trim().starts_with("http://") && !endpoint.trim().starts_with("https://") {
         return Err("端点 URL 必须以 http:// 或 https:// 开头".to_string());
     }
+    if model.trim().is_empty() {
+        return Err("请填写模型名称".to_string());
+    }
 
-    let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
-    let test_request = serde_json::json!({
-        "model": model,
-        "messages": [{"role": "user", "content": "Hi"}],
-        "max_tokens": 5
-    });
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|error| format!("创建 HTTP 客户端失败：{}", error))?;
-    let mut request = client
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .json(&test_request);
 
-    if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
-        request = request.header("Authorization", format!("Bearer {}", key));
-    }
+    let request = if normalized_protocol == "anthropic" {
+        let url = crate::summary::llm_client::build_anthropic_messages_url(&endpoint);
+        let test_request = serde_json::json!({
+            "model": model.trim(),
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Hi"}]
+        });
+        let mut req = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("anthropic-version", "2023-06-01")
+            .json(&test_request);
+        if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
+            req = req.header("x-api-key", key.trim());
+        }
+        req
+    } else {
+        let url = crate::summary::llm_client::build_openai_chat_completions_url(&endpoint);
+        let test_request = serde_json::json!({
+            "model": model.trim(),
+            "messages": [{"role": "user", "content": "Hi"}],
+            "max_tokens": 5
+        });
+        let mut req = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .json(&test_request);
+        if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
+            req = req.header("Authorization", format!("Bearer {}", key.trim()));
+        }
+        req
+    };
 
     match request.send().await {
         Ok(response) => {
             let status = response.status();
             let response_text = response.text().await.unwrap_or_default();
             log_info!(
-                "Custom OpenAI connection response; endpoint_origin={}, status={}, response_bytes={}",
+                "Custom LLM connection response; protocol={}, endpoint_origin={}, status={}, response_bytes={}",
+                normalized_protocol,
                 endpoint_origin,
                 status,
                 response_text.len()
@@ -1353,6 +1401,31 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
 
             if status.is_success() {
                 match serde_json::from_str::<serde_json::Value>(&response_text) {
+                    Ok(json) if normalized_protocol == "anthropic" => {
+                        let valid_anthropic = json
+                            .get("content")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|blocks| !blocks.is_empty());
+                        if valid_anthropic {
+                            log_info!(
+                                "Custom Anthropic connection validated; endpoint_origin={}, status={}",
+                                endpoint_origin,
+                                status
+                            );
+                            Ok(serde_json::json!({
+                                "status": "success",
+                                "message": "连接成功，Anthropic 协议接口响应验证通过",
+                                "http_status": status.as_u16()
+                            }))
+                        } else {
+                            log_warn!(
+                                "Custom Anthropic response is not compatible; endpoint_origin={}, status={}",
+                                endpoint_origin,
+                                status
+                            );
+                            Err("端点可访问，但返回内容不符合 Anthropic Messages 协议格式（缺少非空 content 数组）。".to_string())
+                        }
+                    }
                     Ok(json) if json
                         .get("choices")
                         .and_then(serde_json::Value::as_array)
@@ -1372,7 +1445,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                         );
                         Ok(serde_json::json!({
                             "status": "success",
-                            "message": "连接成功，接口响应验证通过",
+                            "message": "连接成功，OpenAI 协议接口响应验证通过",
                             "http_status": status.as_u16()
                         }))
                     }
@@ -1386,7 +1459,8 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                     }
                     Err(error) => {
                         log_warn!(
-                            "Custom OpenAI response is invalid JSON; endpoint_origin={}, status={}",
+                            "Custom LLM response is invalid JSON; protocol={}, endpoint_origin={}, status={}",
+                            normalized_protocol,
                             endpoint_origin,
                             status
                         );
@@ -1395,7 +1469,8 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                 }
             } else {
                 log_warn!(
-                    "Custom OpenAI connection failed; endpoint_origin={}, status={}",
+                    "Custom LLM connection failed; protocol={}, endpoint_origin={}, status={}",
+                    normalized_protocol,
                     endpoint_origin,
                     status
                 );
@@ -1404,7 +1479,8 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
         }
         Err(error) => {
             log_error!(
-                "Custom OpenAI connection request failed; endpoint_origin={}, error_class={}",
+                "Custom LLM connection request failed; protocol={}, endpoint_origin={}, error_class={}",
+                normalized_protocol,
                 endpoint_origin,
                 reqwest_error_class(&error)
             );

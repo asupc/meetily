@@ -7,6 +7,10 @@ import {
   Transcript,
 } from '@/types';
 import { ModelConfig } from '@/components/ModelSettingsModal';
+import {
+  formatSummaryProviderLabel,
+  isCustomSummaryProvider,
+} from '@/services/configService';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -300,7 +304,7 @@ export function useSummaryGeneration({
       }
 
       toast.info(`${isRegeneration ? '正在重新生成摘要…' : '正在生成摘要…'}`, {
-        description: `使用 ${modelConfig.provider}/${modelConfig.model}`,
+        description: `使用 ${formatSummaryProviderLabel(modelConfig.provider)} / ${modelConfig.model}`,
         duration: 3000,
       });
 
@@ -441,6 +445,13 @@ export function useSummaryGeneration({
     }
 
     try {
+      if (isCustomSummaryProvider(modelConfig.provider)) {
+        if (!modelConfig.model?.trim()) {
+          showPreflightError('尚未配置自定义摘要服务的端点与模型，请先完成模型配置。');
+          onOpenModelSettings?.();
+          return;
+        }
+      }
       if (modelConfig.provider === 'ollama') {
         const models = await invokeTauri<unknown[]>('get_ollama_models', {
           endpoint: modelConfig.ollamaEndpoint || null,

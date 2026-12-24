@@ -8,17 +8,27 @@
 import { invoke } from '@tauri-apps/api/core';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
 
+export type CustomServiceProtocol = 'openai' | 'anthropic';
+
 export interface ModelConfig {
-  provider: 'ollama' | 'groq' | 'claude' | 'openrouter' | 'openai' | 'builtin-ai' | 'custom-openai';
+  provider:
+    | 'custom-openai'
+    | 'custom-anthropic'
+    | 'ollama'
+    | 'groq'
+    | 'claude'
+    | 'openrouter'
+    | 'openai'
+    | 'builtin-ai';
   model: string;
   whisperModel: string;
   /**
-   * @deprecated Use providerApiKeys from ConfigContext instead.
-   * This field may contain stale data when provider changes without saving.
+   * @deprecated Use custom service configuration instead.
    */
   apiKey?: string | null;
   ollamaEndpoint?: string | null;
-  // Custom OpenAI fields (only populated when provider is 'custom-openai')
+  // Custom service fields (OpenAI & Anthropic protocols)
+  customProtocol?: CustomServiceProtocol | null;
   customOpenAIEndpoint?: string | null;
   customOpenAIModel?: string | null;
   customOpenAIApiKey?: string | null;
@@ -28,6 +38,7 @@ export interface ModelConfig {
 }
 
 export interface CustomOpenAIConfig {
+  protocol?: CustomServiceProtocol;
   endpoint: string;
   apiKey: string | null;
   model: string;
@@ -40,6 +51,32 @@ export interface RecordingPreferences {
   device_selection_version: [number, number];
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+}
+
+export function isCustomSummaryProvider(provider: string | null | undefined): boolean {
+  return provider === 'custom-openai' || provider === 'custom-anthropic';
+}
+
+export function resolveCustomProtocol(
+  provider?: string | null,
+  savedProtocol?: string | null
+): CustomServiceProtocol {
+  if (savedProtocol === 'anthropic' || provider === 'custom-anthropic') {
+    return 'anthropic';
+  }
+  return 'openai';
+}
+
+export function protocolToProvider(
+  protocol: CustomServiceProtocol
+): 'custom-openai' | 'custom-anthropic' {
+  return protocol === 'anthropic' ? 'custom-anthropic' : 'custom-openai';
+}
+
+export function formatSummaryProviderLabel(provider?: string | null): string {
+  if (provider === 'custom-anthropic') return '自定义服务（Anthropic）';
+  if (provider === 'custom-openai') return '自定义服务（OpenAI）';
+  return provider || '自定义服务';
 }
 
 /**
@@ -72,7 +109,7 @@ export class ConfigService {
   }
 
   /**
-   * Get custom OpenAI configuration
+   * Get custom LLM service configuration (OpenAI or Anthropic protocol)
    * @returns Promise with CustomOpenAIConfig or null if not configured
    */
   async getCustomOpenAIConfig(): Promise<CustomOpenAIConfig | null> {
@@ -80,12 +117,15 @@ export class ConfigService {
   }
 
   /**
-   * Save custom OpenAI configuration
+   * Save custom LLM service configuration (OpenAI or Anthropic protocol)
    * @param config - CustomOpenAIConfig to save
    * @returns Promise with result status
    */
-  async saveCustomOpenAIConfig(config: CustomOpenAIConfig): Promise<{ status: string; message: string }> {
+  async saveCustomOpenAIConfig(
+    config: CustomOpenAIConfig
+  ): Promise<{ status: string; message: string }> {
     return invoke<{ status: string; message: string }>('api_save_custom_openai_config', {
+      protocol: config.protocol ?? 'openai',
       endpoint: config.endpoint,
       apiKey: config.apiKey,
       model: config.model,
@@ -96,22 +136,28 @@ export class ConfigService {
   }
 
   /**
-   * Test custom OpenAI connection
+   * Test custom LLM service connection (OpenAI or Anthropic protocol)
    * @param endpoint - API endpoint URL
    * @param apiKey - Optional API key
    * @param model - Model name
+   * @param protocol - Protocol ('openai' | 'anthropic')
    * @returns Promise with test result
    */
   async testCustomOpenAIConnection(
     endpoint: string,
     apiKey: string | null,
-    model: string
+    model: string,
+    protocol: CustomServiceProtocol = 'openai'
   ): Promise<{ status: string; message: string; http_status?: number }> {
-    return invoke<{ status: string; message: string; http_status?: number }>('api_test_custom_openai_connection', {
-      endpoint,
-      apiKey,
-      model,
-    });
+    return invoke<{ status: string; message: string; http_status?: number }>(
+      'api_test_custom_openai_connection',
+      {
+        protocol,
+        endpoint,
+        apiKey,
+        model,
+      }
+    );
   }
 }
 

@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { ModelConfig } from '@/components/ModelSettingsModal';
+import {
+  isCustomSummaryProvider,
+  protocolToProvider,
+  resolveCustomProtocol,
+} from '@/services/configService';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
@@ -10,9 +15,10 @@ interface UseModelConfigurationProps {
 export function useModelConfiguration({ serverAddress }: UseModelConfigurationProps) {
   // Note: No hardcoded defaults - DB is the source of truth
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
-    provider: 'ollama',
+    provider: 'custom-openai',
     model: '', // Empty until loaded from DB
-    whisperModel: 'large-v3'
+    whisperModel: 'large-v3',
+    customProtocol: 'openai',
   });
   const [isLoading, setIsLoading] = useState(true);
   const [, setError] = useState<string>('');
@@ -30,10 +36,13 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
             model: data.model,
             whisperModel: data.whisperModel,
             hasApiKey: !!data.apiKey,
-            ollamaEndpoint: data.ollamaEndpoint || 'default'
           });
-          // Fetch API key if not included and provider requires it
-          if (data.provider !== 'ollama' && data.provider !== 'custom-openai' && !data.apiKey) {
+          // Fetch API key if not included and legacy provider requires it
+          if (
+            data.provider !== 'ollama' &&
+            !isCustomSummaryProvider(data.provider) &&
+            !data.apiKey
+          ) {
             try {
               const apiKeyData = await invokeTauri('api_get_api_key', {
                 provider: data.provider
@@ -44,28 +53,24 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
             }
           }
 
-          // Fetch custom OpenAI config if provider is custom-openai
-          if (data.provider === 'custom-openai') {
+          // Fetch custom LLM service config if provider is custom-openai or custom-anthropic
+          if (isCustomSummaryProvider(data.provider)) {
             try {
               const customConfig = await invokeTauri('api_get_custom_openai_config') as any;
               if (customConfig) {
-                data.customOpenAIDisplayName = customConfig.displayName || null;
+                const protocol = resolveCustomProtocol(data.provider, customConfig.protocol);
+                data.provider = protocolToProvider(protocol);
+                data.customProtocol = protocol;
                 data.customOpenAIEndpoint = customConfig.endpoint || null;
                 data.customOpenAIModel = customConfig.model || null;
                 data.customOpenAIApiKey = customConfig.apiKey || null;
                 data.maxTokens = customConfig.maxTokens || null;
                 data.temperature = customConfig.temperature || null;
                 data.topP = customConfig.topP || null;
-                // For custom-openai, model field should match customOpenAIModel
                 data.model = customConfig.model || data.model;
-                console.log('✅ Loaded custom OpenAI config:', {
-                  displayName: customConfig.displayName,
-                  endpoint: customConfig.endpoint,
-                  model: customConfig.model,
-                });
               }
             } catch (err) {
-              console.error('Failed to fetch custom OpenAI config:', err);
+              console.error('Failed to fetch custom LLM config:', err);
             }
           }
 
@@ -108,29 +113,20 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
   const handleSaveModelConfig = useCallback(async (updatedConfig?: ModelConfig) => {
     try {
       const configToSave = updatedConfig || modelConfig;
-      const payload = {
+      await invokeTauri('api_save_model_config', {
         provider: configToSave.provider,
         model: configToSave.model,
         whisperModel: configToSave.whisperModel,
         apiKey: configToSave.apiKey ?? null,
-        ollamaEndpoint: configToSave.ollamaEndpoint ?? null
-      };
-      console.log('Saving model config with payload:', payload);
-
-      await invokeTauri('api_save_model_config', {
-        provider: payload.provider,
-        model: payload.model,
-        whisperModel: payload.whisperModel,
-        apiKey: payload.apiKey,
-        ollamaEndpoint: payload.ollamaEndpoint,
+        ollamaEndpoint: configToSave.ollamaEndpoint ?? null,
       });
 
       console.log('Save model config success');
-      setModelConfig(payload);
+      setModelConfig(configToSave);
 
-      // Emit event to sync other components
+      // Emit full config so dialogs and settings stay in sync
       const { emit } = await import('@tauri-apps/api/event');
-      await emit('model-config-updated', payload);
+      await emit('model-config-updated', configToSave);
 
       toast.success("摘要设置已保存");
     } catch (error) {

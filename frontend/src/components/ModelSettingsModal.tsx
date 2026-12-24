@@ -1,121 +1,56 @@
-import { useState, useEffect, useRef } from 'react';
-import { useSidebar } from './Sidebar/SidebarProvider';
+'use client';
+
+import { useState, useEffect, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/button';
-import { useOllamaDownload } from '@/contexts/OllamaDownloadContext';
-import { BuiltInModelManager } from '@/components/BuiltInModelManager';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useConfig } from '@/contexts/ConfigContext';
+import { useOptionalConfig } from '@/contexts/ConfigContext';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Switch } from '@/components/ui/switch';
-import { Lock, Unlock, Eye, EyeOff, RefreshCw, CheckCircle2, XCircle, ChevronDown, ChevronUp, Download, ExternalLink, Check, ChevronsUpDown } from 'lucide-react';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+  CustomServiceProtocol,
+  ModelConfig,
+  protocolToProvider,
+  resolveCustomProtocol,
+} from '@/services/configService';
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import { cn, isOllamaNotInstalledError } from '@/lib/utils';
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Server,
+  XCircle,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
-export interface ModelConfig {
-  provider: 'ollama' | 'groq' | 'claude' | 'openai' | 'openrouter' | 'builtin-ai' | 'custom-openai';
-  model: string;
-  whisperModel: string;
-  apiKey?: string | null;
-  ollamaEndpoint?: string | null;
-  // Custom OpenAI fields
-  customOpenAIEndpoint?: string | null;
-  customOpenAIModel?: string | null;
-  customOpenAIApiKey?: string | null;
-  maxTokens?: number | null;
-  temperature?: number | null;
-  topP?: number | null;
-}
-
-interface OllamaModel {
-  name: string;
-  id: string;
-  size: string;
-  modified: string;
-}
-
-interface OpenRouterModel {
-  id: string;
-  name: string;
-  context_length?: number;
-  prompt_price?: string;
-  completion_price?: string;
-}
-
-interface OpenAIModel {
-  id: string;
-}
-
-interface AnthropicModel {
-  id: string;
-  display_name?: string;
-}
-
-interface GroqModel {
-  id: string;
-  owned_by?: string;
-}
-
-// Fallback models for when API fetch fails or no API key provided
-const OPENAI_FALLBACK_MODELS = [
-  'gpt-4o',
-  'gpt-4o-mini',
-  'gpt-4-turbo',
-  'gpt-4',
-  'gpt-3.5-turbo',
-  'o1',
-  'o1-mini',
-  'o3',
-  'o3-mini',
-];
-
-const CLAUDE_FALLBACK_MODELS = [
-  'claude-sonnet-4-5-20250929',
-  'claude-haiku-4-5-20251001',
-  'claude-opus-4-5-20251101',
-  'claude-3-5-sonnet-latest',
-];
-
-const GROQ_FALLBACK_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama-3.1-70b-versatile',
-  'mixtral-8x7b-32768',
-  'gemma2-9b-it',
-];
+export type { ModelConfig, CustomServiceProtocol };
 
 interface ModelSettingsModalProps {
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
-  onSave: (config: ModelConfig) => void;
-  skipInitialFetch?: boolean; // Optional: skip fetching config from backend if parent manages it
+  onSave: (config: ModelConfig) => void | Promise<void>;
+  skipInitialFetch?: boolean;
   layout?: 'inline' | 'dialog';
 }
 
-async function openOllamaDownload() {
-  try {
-    await invoke('open_external_url', { url: 'https://ollama.com/download' });
-  } catch (error) {
-    console.error('Failed to open Ollama download page:', error);
-    toast.error('无法打开该链接，请检查默认浏览器后重试。');
+export function previewResolvedEndpointUrl(
+  protocol: CustomServiceProtocol,
+  endpoint: string
+): string | null {
+  const trimmed = endpoint.trim().replace(/\/+$/, '');
+  if (!trimmed || (!trimmed.startsWith('http://') && !trimmed.startsWith('https://'))) {
+    return null;
   }
+  if (protocol === 'anthropic') {
+    if (trimmed.endsWith('/messages')) return trimmed;
+    if (trimmed.endsWith('/v1')) return `${trimmed}/messages`;
+    return `${trimmed}/v1/messages`;
+  }
+  if (trimmed.endsWith('/chat/completions')) return trimmed;
+  return `${trimmed}/chat/completions`;
 }
 
 export function ModelSettingsModal({
@@ -123,1257 +58,527 @@ export function ModelSettingsModal({
   setModelConfig: propsSetModelConfig,
   onSave,
   skipInitialFetch = false,
-  layout = 'inline',
 }: ModelSettingsModalProps) {
-  // Use ConfigContext if available, fallback to props for backward compatibility
-  const configContext = useConfig();
+  const configContext = useOptionalConfig();
   const modelConfig = configContext?.modelConfig || propsModelConfig;
   const setModelConfig = configContext?.setModelConfig || propsSetModelConfig;
-  const providerApiKeys = configContext?.providerApiKeys;
-  const updateProviderApiKey = configContext?.updateProviderApiKey;
 
-  const [models, setModels] = useState<OllamaModel[]>([]);
-  const [error, setError] = useState<string>('');
-  const [apiKey, setApiKey] = useState<string | null>(modelConfig.apiKey || null);
-  const [showApiKey, setShowApiKey] = useState<boolean>(false);
-  const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(!!modelConfig.apiKey?.trim());
-  const [isLockButtonVibrating, setIsLockButtonVibrating] = useState<boolean>(false);
-  const { serverAddress } = useSidebar();
-  const [openRouterModels, setOpenRouterModels] = useState<OpenRouterModel[]>([]);
-  const [openRouterError, setOpenRouterError] = useState<string>('');
-  const [isLoadingOpenRouter, setIsLoadingOpenRouter] = useState<boolean>(false);
-  const [ollamaEndpoint, setOllamaEndpoint] = useState<string>(modelConfig.ollamaEndpoint || '');
-  const [isLoadingOllama, setIsLoadingOllama] = useState<boolean>(false);
-  const [lastFetchedEndpoint, setLastFetchedEndpoint] = useState<string>(modelConfig.ollamaEndpoint || '');
-  const [endpointValidationState, setEndpointValidationState] = useState<'valid' | 'invalid' | 'none'>('none');
-  const [hasAutoFetched, setHasAutoFetched] = useState<boolean>(false);
-  const hasSyncedFromParent = useRef<boolean>(false);
-  const hasLoadedInitialConfig = useRef<boolean>(false);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [isEndpointSectionCollapsed, setIsEndpointSectionCollapsed] = useState<boolean>(true); // Collapsed by default
-  const [ollamaNotInstalled, setOllamaNotInstalled] = useState<boolean>(false); // Track if Ollama is not installed
-
-  // Custom OpenAI state
-  const [customOpenAIEndpoint, setCustomOpenAIEndpoint] = useState<string>(modelConfig.customOpenAIEndpoint || '');
-  const [customOpenAIModel, setCustomOpenAIModel] = useState<string>(modelConfig.customOpenAIModel || '');
-  const [customOpenAIApiKey, setCustomOpenAIApiKey] = useState<string>(modelConfig.customOpenAIApiKey || '');
-  const [customMaxTokens, setCustomMaxTokens] = useState<string>(modelConfig.maxTokens?.toString() || '');
-  const [customTemperature, setCustomTemperature] = useState<string>(modelConfig.temperature?.toString() || '');
-  const [customTopP, setCustomTopP] = useState<string>(modelConfig.topP?.toString() || '');
-  const [isCustomOpenAIAdvancedOpen, setIsCustomOpenAIAdvancedOpen] = useState<boolean>(false);
-  const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
-
-  // Combobox state
-  const [modelComboboxOpen, setModelComboboxOpen] = useState<boolean>(false);
-
-  // Dynamic model fetching state for OpenAI, Claude, and Groq
-  const [openaiModels, setOpenaiModels] = useState<string[]>([]);
-  const [claudeModels, setClaudeModels] = useState<string[]>([]);
-  const [groqModels, setGroqModels] = useState<string[]>([]);
-  const [isLoadingOpenAI, setIsLoadingOpenAI] = useState<boolean>(false);
-  const [isLoadingClaude, setIsLoadingClaude] = useState<boolean>(false);
-  const [isLoadingGroq, setIsLoadingGroq] = useState<boolean>(false);
-
-  // Use global download context instead of local state
-  const { isDownloading, getProgress, downloadingModels } = useOllamaDownload();
-
-  // Built-in AI models state
-  const [builtinAiModels, setBuiltinAiModels] = useState<any[]>([]);
-
-  // Cache models by endpoint to avoid refetching when reverting endpoint changes
-  const modelsCache = useRef<Map<string, OllamaModel[]>>(new Map());
-
-  // URL validation helper
-  const validateOllamaEndpoint = (url: string): boolean => {
-    if (!url.trim()) return true; // Empty is valid (uses default)
-    try {
-      const parsed = new URL(url);
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-    } catch {
-      return false;
-    }
-  };
-
-  // Debounced URL validation with visual feedback
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const trimmed = ollamaEndpoint.trim();
-
-      if (!trimmed) {
-        setEndpointValidationState('none');
-      } else if (validateOllamaEndpoint(trimmed)) {
-        setEndpointValidationState('valid');
-      } else {
-        setEndpointValidationState('invalid');
-      }
-    }, 500); // 500ms debounce
-
-    return () => clearTimeout(timer);
-  }, [ollamaEndpoint]);
-
-  const fetchApiKey = async (provider: string) => {
-    try {
-      const data = (await invoke('api_get_api_key', {
-        provider,
-      })) as string;
-      setApiKey(data || '');
-    } catch (err) {
-      console.error('Error fetching API key:', err);
-      setApiKey(null);
-    }
-  };
-
-  // Auto-unlock when API key becomes empty, 
-  useEffect(() => {
-    const hasContent = !!apiKey?.trim();
-    if (!hasContent) {
-      setIsApiKeyLocked(false);
-    }
-  }, [apiKey]);
-
-  const modelOptions: Record<string, string[]> = {
-    ollama: models.map((model) => model.name),
-    claude: claudeModels.length > 0 ? claudeModels : CLAUDE_FALLBACK_MODELS,
-    groq: groqModels.length > 0 ? groqModels : GROQ_FALLBACK_MODELS,
-    openai: openaiModels.length > 0 ? openaiModels : OPENAI_FALLBACK_MODELS,
-    openrouter: openRouterModels.map((m) => m.id),
-    'builtin-ai': builtinAiModels.map((m) => m.name),
-    'custom-openai': customOpenAIModel ? [customOpenAIModel] : [], // User specifies model manually
-  };
-
-  const requiresApiKey =
-    modelConfig.provider === 'claude' ||
-    modelConfig.provider === 'groq' ||
-    modelConfig.provider === 'openai' ||
-    modelConfig.provider === 'openrouter';
-
-  // Check if Ollama endpoint has changed but models haven't been fetched yet
-  const ollamaEndpointChanged = modelConfig.provider === 'ollama' &&
-    ollamaEndpoint.trim() !== lastFetchedEndpoint.trim();
-
-  // Custom OpenAI validation
-  const isCustomOpenAIInvalid = modelConfig.provider === 'custom-openai' && (
-    !customOpenAIEndpoint.trim() ||
-    !customOpenAIModel.trim()
+  const initialProtocol = resolveCustomProtocol(
+    modelConfig.provider,
+    modelConfig.customProtocol
   );
 
-  const isDoneDisabled =
-    (requiresApiKey && (!apiKey || (typeof apiKey === 'string' && !apiKey.trim()))) ||
-    (modelConfig.provider === 'ollama' && ollamaEndpointChanged) ||
-    isCustomOpenAIInvalid;
+  const [protocol, setProtocol] = useState<CustomServiceProtocol>(initialProtocol);
+  const [endpoint, setEndpoint] = useState<string>(modelConfig.customOpenAIEndpoint || '');
+  const [modelName, setModelName] = useState<string>(
+    modelConfig.customOpenAIModel ||
+      (modelConfig.provider === 'custom-openai' || modelConfig.provider === 'custom-anthropic'
+        ? modelConfig.model
+        : '') ||
+      ''
+  );
+  const [apiKey, setApiKey] = useState<string>(modelConfig.customOpenAIApiKey || '');
+  const [showApiKey, setShowApiKey] = useState<boolean>(false);
+  const [maxTokens, setMaxTokens] = useState<string>(modelConfig.maxTokens?.toString() || '');
+  const [temperature, setTemperature] = useState<string>(
+    modelConfig.temperature?.toString() || ''
+  );
+  const [topP, setTopP] = useState<string>(modelConfig.topP?.toString() || '');
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState<boolean>(false);
+  const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
+  // Sync local form fields when parent/context updates custom config
   useEffect(() => {
-    const fetchModelConfig = async () => {
-      // If parent component manages config, skip fetch and just mark as loaded
-      if (skipInitialFetch) {
-        hasLoadedInitialConfig.current = true;
-        return;
-      }
-
-      try {
-        const data = (await invoke('api_get_model_config')) as any;
-        if (data && data.provider !== null) {
-          setModelConfig(data);
-
-          // Fetch API key if not included in response and provider requires it
-          if (data.provider !== 'ollama' && !data.apiKey) {
-            try {
-              const apiKeyData = await invoke('api_get_api_key', {
-                provider: data.provider
-              }) as string;
-              data.apiKey = apiKeyData;
-              setApiKey(apiKeyData);
-            } catch (err) {
-              console.error('Failed to fetch API key:', err);
-            }
-          }
-
-          // Sync ollamaEndpoint state with fetched config
-          if (data.ollamaEndpoint) {
-            setOllamaEndpoint(data.ollamaEndpoint);
-            // Don't set lastFetchedEndpoint here - it will be set after successful model fetch
-          }
-          hasLoadedInitialConfig.current = true; // Mark that initial config is loaded
-
-          // Fetch Custom OpenAI config if that's the active provider
-          if (data.provider === 'custom-openai') {
-            try {
-              const customConfig = (await invoke('api_get_custom_openai_config')) as any;
-              if (customConfig) {
-                setCustomOpenAIEndpoint(customConfig.endpoint || '');
-                setCustomOpenAIModel(customConfig.model || '');
-                setCustomOpenAIApiKey(customConfig.apiKey || '');
-                setCustomMaxTokens(customConfig.maxTokens?.toString() || '');
-                setCustomTemperature(customConfig.temperature?.toString() || '');
-                setCustomTopP(customConfig.topP?.toString() || '');
-              }
-            } catch (err) {
-              console.error('Failed to fetch custom OpenAI config:', err);
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Failed to fetch model config:', error);
-        hasLoadedInitialConfig.current = true; // Mark as loaded even on error
-      }
-    };
-
-    fetchModelConfig();
-  }, [skipInitialFetch]);
-
-  // Sync ollamaEndpoint state when modelConfig.ollamaEndpoint changes from parent
-  useEffect(() => {
-    const endpoint = modelConfig.ollamaEndpoint || '';
-    if (endpoint !== ollamaEndpoint) {
-      setOllamaEndpoint(endpoint);
-      // Don't set lastFetchedEndpoint here - only after successful model fetch
+    const resolvedProto = resolveCustomProtocol(
+      modelConfig.provider,
+      modelConfig.customProtocol
+    );
+    setProtocol(resolvedProto);
+    if (modelConfig.customOpenAIEndpoint !== undefined) {
+      setEndpoint(modelConfig.customOpenAIEndpoint || '');
     }
-    // Only mark as synced if we have a valid provider (prevents race conditions during init)
-    if (modelConfig.provider) {
-      hasSyncedFromParent.current = true; // Mark that we've received prop value
+    if (modelConfig.customOpenAIModel !== undefined) {
+      setModelName(modelConfig.customOpenAIModel || '');
+    } else if (
+      (modelConfig.provider === 'custom-openai' || modelConfig.provider === 'custom-anthropic') &&
+      modelConfig.model
+    ) {
+      setModelName(modelConfig.model);
     }
-  }, [modelConfig.ollamaEndpoint, modelConfig.provider]);
-
-  // Sync custom OpenAI state from modelConfig (context or props)
-  useEffect(() => {
-    if (modelConfig.provider === 'custom-openai') {
-      console.log('Syncing custom OpenAI fields from ConfigContext:', {
-        endpoint: modelConfig.customOpenAIEndpoint,
-        model: modelConfig.customOpenAIModel,
-        hasApiKey: !!modelConfig.customOpenAIApiKey,
-      });
-
-      // Always sync from modelConfig (which comes from context if available)
-      setCustomOpenAIEndpoint(modelConfig.customOpenAIEndpoint || '');
-      setCustomOpenAIModel(modelConfig.customOpenAIModel || '');
-      setCustomOpenAIApiKey(modelConfig.customOpenAIApiKey || '');
-      setCustomMaxTokens(modelConfig.maxTokens?.toString() || '');
-      setCustomTemperature(modelConfig.temperature?.toString() || '');
-      setCustomTopP(modelConfig.topP?.toString() || '');
+    if (modelConfig.customOpenAIApiKey !== undefined) {
+      setApiKey(modelConfig.customOpenAIApiKey || '');
+    }
+    if (modelConfig.maxTokens !== undefined) {
+      setMaxTokens(modelConfig.maxTokens !== null ? String(modelConfig.maxTokens) : '');
+    }
+    if (modelConfig.temperature !== undefined) {
+      setTemperature(modelConfig.temperature !== null ? String(modelConfig.temperature) : '');
+    }
+    if (modelConfig.topP !== undefined) {
+      setTopP(modelConfig.topP !== null ? String(modelConfig.topP) : '');
     }
   }, [
     modelConfig.provider,
+    modelConfig.customProtocol,
     modelConfig.customOpenAIEndpoint,
     modelConfig.customOpenAIModel,
     modelConfig.customOpenAIApiKey,
     modelConfig.maxTokens,
     modelConfig.temperature,
-    modelConfig.topP
+    modelConfig.topP,
+    modelConfig.model,
   ]);
 
-  // Reset hasAutoFetched flag and clear models when switching away from Ollama
+  // Load saved custom service config directly if parent didn't pre-load it
   useEffect(() => {
-    if (modelConfig.provider !== 'ollama') {
-      setHasAutoFetched(false); // Reset flag so it can auto-fetch again if user switches back
-      setModels([]); // Clear models list
-      setError(''); // Clear any error state
-      setOllamaNotInstalled(false); // Reset installation status
-    }
-  }, [modelConfig.provider]);
-
-  // Handle endpoint changes - restore cached models or clear
-  useEffect(() => {
-    if (modelConfig.provider === 'ollama' &&
-      ollamaEndpoint.trim() !== lastFetchedEndpoint.trim()) {
-
-      // Check if we have cached models for this endpoint (including empty endpoint = default)
-      const cachedModels = modelsCache.current.get(ollamaEndpoint.trim());
-
-      if (cachedModels && cachedModels.length > 0) {
-        // Restore cached models and update tracking
-        setModels(cachedModels);
-        setLastFetchedEndpoint(ollamaEndpoint.trim());
-        setError('');
-      } else {
-        // No cache - clear models and allow refetch
-        setHasAutoFetched(false);
-        setModels([]);
-        setError('');
-      }
-    }
-  }, [ollamaEndpoint, lastFetchedEndpoint, modelConfig.provider]);
-
-  // Sync local apiKey state when provider changes
-  useEffect(() => {
-    if (providerApiKeys && requiresApiKey && modelConfig.provider !== 'custom-openai') {
-      const correctKey = providerApiKeys[modelConfig.provider as keyof typeof providerApiKeys];
-      if (correctKey !== apiKey) {
-        setApiKey(correctKey || '');
-        setIsApiKeyLocked(!!correctKey?.trim());
-      }
-    }
-  }, [modelConfig.provider, providerApiKeys, requiresApiKey]);
-
-  // Manual fetch function for Ollama models
-  const fetchOllamaModels = async (silent = false) => {
-    const trimmedEndpoint = ollamaEndpoint.trim();
-
-    // Validate URL if provided
-    if (trimmedEndpoint && !validateOllamaEndpoint(trimmedEndpoint)) {
-      const errorMsg = 'Invalid Ollama endpoint URL. Must start with http:// or https://';
-      setError(errorMsg);
-      if (!silent) {
-        toast.error(errorMsg);
-      }
-      return;
-    }
-
-    setIsLoadingOllama(true);
-    setError(''); // Clear previous errors
-
-    try {
-      const endpoint = trimmedEndpoint || null;
-      const modelList = (await invoke('get_ollama_models', { endpoint })) as OllamaModel[];
-      setModels(modelList);
-      setLastFetchedEndpoint(trimmedEndpoint); // Track successful fetch
-
-      // Cache the fetched models for this endpoint
-      modelsCache.current.set(trimmedEndpoint, modelList);
-
-      // Successfully fetched models, Ollama is installed
-      setOllamaNotInstalled(false);
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : '加载 Ollama 模型失败';
-      setError(errorMsg);
-
-      // Check if error indicates Ollama is not installed
-      if (isOllamaNotInstalledError(errorMsg)) {
-        setOllamaNotInstalled(true);
-      } else {
-        setOllamaNotInstalled(false);
-      }
-
-      if (!silent) {
-        toast.error(errorMsg);
-      }
-      console.error('Error loading models:', err);
-    } finally {
-      setIsLoadingOllama(false);
-    }
-  };
-
-  // Auto-fetch models on initial load only (not on endpoint changes)
-  useEffect(() => {
-    let mounted = true;
-
-    const initialLoad = async () => {
-      // Only auto-fetch on initial load if:
-      // 1. Provider is ollama
-      // 2. Haven't fetched yet
-      // 3. Component is still mounted
-      // If skipInitialFetch is true, fetch silently (no error toasts)
-      if (modelConfig.provider === 'ollama' &&
-        !hasAutoFetched &&
-        mounted) {
-        await fetchOllamaModels(skipInitialFetch); // Silent if skipInitialFetch=true
-        setHasAutoFetched(true);
-      }
-    };
-
-    initialLoad();
-
-    return () => {
-      mounted = false;
-    };
-  }, [modelConfig.provider]); // Only depend on provider, NOT endpoint
-
-  const loadOpenRouterModels = async () => {
-    if (openRouterModels.length > 0) return; // Already loaded
-
-    try {
-      setIsLoadingOpenRouter(true);
-      setOpenRouterError('');
-      const data = (await invoke('get_openrouter_models')) as OpenRouterModel[];
-      setOpenRouterModels(data);
-    } catch (err) {
-      console.error('Error loading OpenRouter models:', err);
-      setOpenRouterError(
-        err instanceof Error ? err.message : '加载 OpenRouter 模型失败'
-      );
-    } finally {
-      setIsLoadingOpenRouter(false);
-    }
-  };
-
-  const loadBuiltinAiModels = async () => {
-    if (builtinAiModels.length > 0) return; // Already loaded
-
-    try {
-      const data = (await invoke('builtin_ai_list_models')) as any[];
-      setBuiltinAiModels(data);
-
-      // Auto-select first available model if none selected
-      if (data.length > 0 && !modelConfig.model) {
-        const firstAvailable = data.find((m: any) => m.status?.type === 'available');
-        if (firstAvailable) {
-          setModelConfig((prev: ModelConfig) => ({ ...prev, model: firstAvailable.name }));
-        }
-      }
-    } catch (err) {
-      console.error('Error loading Built-in AI models:', err);
-      toast.error('加载内置 AI 模型失败');
-    }
-  };
-
-  // Fetch OpenAI models from API
-  const loadOpenAIModels = async (key: string | null) => {
-    if (!key?.trim()) {
-      setOpenaiModels([]); // Will use fallback via modelOptions
-      return;
-    }
-    setIsLoadingOpenAI(true);
-    try {
-      const data = (await invoke('get_openai_models', { apiKey: key })) as OpenAIModel[];
-      setOpenaiModels(data.map((m) => m.id));
-    } catch (err) {
-      console.error('Error loading OpenAI models:', err);
-      setOpenaiModels([]); // Will use fallback via modelOptions
-    } finally {
-      setIsLoadingOpenAI(false);
-    }
-  };
-
-  // Fetch Anthropic (Claude) models from API
-  const loadClaudeModels = async (key: string | null) => {
-    if (!key?.trim()) {
-      setClaudeModels([]); // Will use fallback via modelOptions
-      return;
-    }
-    setIsLoadingClaude(true);
-    try {
-      const data = (await invoke('get_anthropic_models', { apiKey: key })) as AnthropicModel[];
-      setClaudeModels(data.map((m) => m.id));
-    } catch (err) {
-      console.error('Error loading Claude models:', err);
-      setClaudeModels([]); // Will use fallback via modelOptions
-    } finally {
-      setIsLoadingClaude(false);
-    }
-  };
-
-  // Fetch Groq models from API
-  const loadGroqModels = async (key: string | null) => {
-    if (!key?.trim()) {
-      setGroqModels([]); // Will use fallback via modelOptions
-      return;
-    }
-    setIsLoadingGroq(true);
-    try {
-      const data = (await invoke('get_groq_models', { apiKey: key })) as GroqModel[];
-      setGroqModels(data.map((m) => m.id));
-    } catch (err) {
-      console.error('Error loading Groq models:', err);
-      setGroqModels([]); // Will use fallback via modelOptions
-    } finally {
-      setIsLoadingGroq(false);
-    }
-  };
-
-  // Auto-fetch OpenAI models when provider is openai and we have an API key
-  useEffect(() => {
-    if (modelConfig.provider === 'openai' && apiKey?.trim()) {
-      loadOpenAIModels(apiKey);
-    }
-  }, [modelConfig.provider, apiKey]);
-
-  // Auto-fetch Claude models when provider is claude and we have an API key
-  useEffect(() => {
-    if (modelConfig.provider === 'claude' && apiKey?.trim()) {
-      loadClaudeModels(apiKey);
-    }
-  }, [modelConfig.provider, apiKey]);
-
-  // Auto-fetch Groq models when provider is groq and we have an API key
-  useEffect(() => {
-    if (modelConfig.provider === 'groq' && apiKey?.trim()) {
-      loadGroqModels(apiKey);
-    }
-  }, [modelConfig.provider, apiKey]);
-
-  // Restore cached model when async model lists become available
-  useEffect(() => {
-    const providerModels = modelOptions[modelConfig.provider];
-    if (!providerModels || providerModels.length === 0) return;
-
-    // If current model is already valid, nothing to do
-    if (modelConfig.model && providerModels.includes(modelConfig.model)) return;
-
-    // Try to restore from localStorage cache
-    const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
-    const cachedModel = map[modelConfig.provider];
-    if (cachedModel && providerModels.includes(cachedModel)) {
-      setModelConfig((prev: ModelConfig) => ({ ...prev, model: cachedModel }));
-    }
-  }, [models, openRouterModels, builtinAiModels, openaiModels, claudeModels, groqModels, modelConfig.provider]);
-
-  const handleSave = async () => {
-    // For custom-openai provider, save the custom config first
-    if (modelConfig.provider === 'custom-openai') {
+    if (skipInitialFetch) return;
+    let cancelled = false;
+    const loadCustomConfig = async () => {
       try {
-        await invoke('api_save_custom_openai_config', {
-          endpoint: customOpenAIEndpoint.trim(),
-          apiKey: customOpenAIApiKey.trim() || null,
-          model: customOpenAIModel.trim(),
-          maxTokens: customMaxTokens ? parseInt(customMaxTokens, 10) : null,
-          temperature: customTemperature ? parseFloat(customTemperature) : null,
-          topP: customTopP ? parseFloat(customTopP) : null,
-        });
-        console.log('Custom OpenAI config saved successfully');
+        const customConfig = (await invoke('api_get_custom_openai_config')) as {
+          protocol?: string | null;
+          endpoint?: string | null;
+          model?: string | null;
+          apiKey?: string | null;
+          maxTokens?: number | null;
+          temperature?: number | null;
+          topP?: number | null;
+        } | null;
+        if (cancelled || !customConfig) return;
+        const resolvedProto = resolveCustomProtocol(modelConfig.provider, customConfig.protocol);
+        setProtocol(resolvedProto);
+        setEndpoint(customConfig.endpoint || '');
+        setModelName(customConfig.model || '');
+        setApiKey(customConfig.apiKey || '');
+        setMaxTokens(customConfig.maxTokens != null ? String(customConfig.maxTokens) : '');
+        setTemperature(customConfig.temperature != null ? String(customConfig.temperature) : '');
+        setTopP(customConfig.topP != null ? String(customConfig.topP) : '');
       } catch (err) {
-        console.error('Failed to save custom OpenAI config:', err);
-        toast.error('保存自定义 OpenAI 配置失败');
-        return;
+        console.error('Failed to fetch custom LLM config:', err);
       }
-    }
-
-    const updatedConfig = {
-      ...modelConfig,
-      apiKey: typeof apiKey === 'string' ? apiKey.trim() || null : null,
-      ollamaEndpoint: modelConfig.provider === 'ollama'
-        ? (ollamaEndpoint.trim() || null)
-        : (modelConfig.ollamaEndpoint || null),
-      // Include custom OpenAI fields
-      customOpenAIEndpoint: modelConfig.provider === 'custom-openai' ? customOpenAIEndpoint.trim() : null,
-      customOpenAIModel: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : null,
-      customOpenAIApiKey: modelConfig.provider === 'custom-openai' && customOpenAIApiKey.trim() ? customOpenAIApiKey.trim() : null,
-      maxTokens: modelConfig.provider === 'custom-openai' && customMaxTokens ? parseInt(customMaxTokens, 10) : null,
-      temperature: modelConfig.provider === 'custom-openai' && customTemperature ? parseFloat(customTemperature) : null,
-      topP: modelConfig.provider === 'custom-openai' && customTopP ? parseFloat(customTopP) : null,
-      // For custom-openai, use the customOpenAIModel as the model field
-      model: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : modelConfig.model,
     };
-    setModelConfig(updatedConfig);
-    console.log('ModelSettingsModal - handleSave - Updated ModelConfig:', updatedConfig);
+    void loadCustomConfig();
+    return () => {
+      cancelled = true;
+    };
+  }, [skipInitialFetch]);
 
-    // Persist confirmed model choice to per-provider cache
-    if (updatedConfig.model) {
-      const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
-      map[updatedConfig.provider] = updatedConfig.model;
-      localStorage.setItem('providerModelMap', JSON.stringify(map));
-    }
+  const resolvedUrlPreview = useMemo(
+    () => previewResolvedEndpointUrl(protocol, endpoint),
+    [protocol, endpoint]
+  );
 
-    // Update provider-specific key in context
-    if (updateProviderApiKey && updatedConfig.apiKey && updatedConfig.provider !== 'custom-openai') {
-      updateProviderApiKey(updatedConfig.provider, updatedConfig.apiKey);
-    }
+  const endpointHasSchemeError =
+    endpoint.trim().length > 0 &&
+    !endpoint.trim().startsWith('http://') &&
+    !endpoint.trim().startsWith('https://');
 
-    onSave(updatedConfig);
+  const isFormInvalid =
+    !endpoint.trim() || !modelName.trim() || endpointHasSchemeError;
+
+  const parseOptionalInt = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = parseInt(trimmed, 10);
+    return Number.isFinite(parsed) ? parsed : null;
   };
 
-  // Test custom OpenAI connection
-  const testCustomOpenAIConnection = async () => {
-    if (!customOpenAIEndpoint.trim() || !customOpenAIModel.trim()) {
-      toast.error('请先填写端点 URL 和模型名称');
+  const parseOptionalFloat = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = parseFloat(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const handleTestConnection = async () => {
+    if (isFormInvalid) {
+      toast.error('请先填写有效的端点 URL 和模型名称');
       return;
     }
 
     setIsTestingConnection(true);
+    setTestResult(null);
     try {
-      const result = await invoke<{ status: string; message: string }>('api_test_custom_openai_connection', {
-        endpoint: customOpenAIEndpoint.trim(),
-        apiKey: customOpenAIApiKey.trim() || null,
-        model: customOpenAIModel.trim(),
-      });
-      toast.success(result.message || '连接测试成功！');
+      const result = await invoke<{ status: string; message: string }>(
+        'api_test_custom_openai_connection',
+        {
+          protocol,
+          endpoint: endpoint.trim(),
+          apiKey: apiKey.trim() || null,
+          model: modelName.trim(),
+        }
+      );
+      const msg = result?.message || '连接测试成功';
+      setTestResult({ ok: true, message: msg });
+      toast.success(msg);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
+      setTestResult({ ok: false, message: errorMsg });
       toast.error(errorMsg);
     } finally {
       setIsTestingConnection(false);
     }
   };
 
-  const handleInputClick = () => {
-    if (isApiKeyLocked) {
-      setIsLockButtonVibrating(true);
-      setTimeout(() => setIsLockButtonVibrating(false), 500);
-    }
-  };
-
-  // Function to download recommended model
-  const downloadRecommendedModel = async () => {
-    const recommendedModel = 'gemma3:1b';
-
-    // Prevent duplicate downloads (defense in depth - backend also checks)
-    if (isDownloading(recommendedModel)) {
-      toast.info(`${recommendedModel} 正在下载中`, {
-        description: `进度：${Math.round(getProgress(recommendedModel) || 0)}%`
-      });
+  const handleSave = async () => {
+    if (isFormInvalid) {
+      toast.error('请填写有效的端点 URL 和模型名称');
       return;
     }
 
-    try {
-      const endpoint = ollamaEndpoint.trim() || null;
+    const parsedMaxTokens = parseOptionalInt(maxTokens);
+    const parsedTemperature = parseOptionalFloat(temperature);
+    const parsedTopP = parseOptionalFloat(topP);
+    const maxTemp = protocol === 'anthropic' ? 1.0 : 2.0;
 
-      // The download will be tracked by the global context via events
-      // Progress toasts are shown automatically by OllamaDownloadContext
-      await invoke('pull_ollama_model', {
-        modelName: recommendedModel,
-        endpoint
+    if (parsedTemperature !== null && (parsedTemperature < 0 || parsedTemperature > maxTemp)) {
+      toast.error(`温度（Temperature）必须在 0.0 到 ${maxTemp.toFixed(1)} 之间`);
+      return;
+    }
+    if (parsedTopP !== null && (parsedTopP < 0 || parsedTopP > 1)) {
+      toast.error('Top P 必须在 0.0 到 1.0 之间');
+      return;
+    }
+    if (parsedMaxTokens !== null && parsedMaxTokens < 1) {
+      toast.error('最大 Token 数必须至少为 1');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      await invoke('api_save_custom_openai_config', {
+        protocol,
+        endpoint: endpoint.trim(),
+        apiKey: apiKey.trim() || null,
+        model: modelName.trim(),
+        maxTokens: parsedMaxTokens,
+        temperature: parsedTemperature,
+        topP: parsedTopP,
       });
 
-      // Refresh the models list after successful download
-      await fetchOllamaModels(true);
+      const provider = protocolToProvider(protocol);
+      const updatedConfig: ModelConfig = {
+        ...modelConfig,
+        provider,
+        model: modelName.trim(),
+        apiKey: null,
+        customProtocol: protocol,
+        customOpenAIEndpoint: endpoint.trim(),
+        customOpenAIModel: modelName.trim(),
+        customOpenAIApiKey: apiKey.trim() || null,
+        maxTokens: parsedMaxTokens,
+        temperature: parsedTemperature,
+        topP: parsedTopP,
+      };
 
-      // Note: Model is NOT auto-selected - user must explicitly choose it
-      // This respects the database as the single source of truth
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : '下载模型失败';
-      console.error('Error downloading model:', err);
+      setModelConfig(updatedConfig);
 
-      // Check if Ollama is not installed and show appropriate error
-      if (isOllamaNotInstalledError(errorMsg)) {
-        toast.error('未安装 Ollama', {
-          description: '请先下载并安装 Ollama，再下载模型。',
-          duration: 7000,
-          action: {
-            label: '下载',
-            onClick: openOllamaDownload
-          }
-        });
-        // Update the installation status flag
-        setOllamaNotInstalled(true);
+      if (typeof window !== 'undefined' && updatedConfig.model) {
+        try {
+          const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
+          map[provider] = updatedConfig.model;
+          localStorage.setItem('providerModelMap', JSON.stringify(map));
+        } catch {
+          // ignore localStorage errors
+        }
       }
-      // Other errors are handled by the context
+
+      await onSave(updatedConfig);
+    } catch (err) {
+      console.error('Failed to save custom LLM config:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error('保存自定义模型配置失败', { description: msg });
+    } finally {
+      setIsSaving(false);
     }
   };
-
-  // Function to delete Ollama model
-  const deleteOllamaModel = async (modelName: string) => {
-    try {
-      const endpoint = ollamaEndpoint.trim() || null;
-      await invoke('delete_ollama_model', {
-        modelName,
-        endpoint
-      });
-
-      toast.success(`模型 ${modelName} 已删除`);
-      await fetchOllamaModels(true); // Refresh list
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : '删除模型失败';
-      toast.error(errorMsg);
-      console.error('Error deleting model:', err);
-    }
-  };
-
-  // Track previous downloading models to detect completions
-  const previousDownloadingRef = useRef<Set<string>>(new Set());
-
-  // Refresh models list when download completes
-  useEffect(() => {
-    const current = downloadingModels;
-    const previous = previousDownloadingRef.current;
-
-    // Check if any downloads completed (were in previous, not in current)
-    for (const modelName of previous) {
-      if (!current.has(modelName)) {
-        // Download completed, refresh models list
-        console.log(`[ModelSettingsModal] Download completed for ${modelName}, refreshing list`);
-        fetchOllamaModels(true);
-        break; // Only refresh once even if multiple completed
-      }
-    }
-
-    // Update ref for next comparison
-    previousDownloadingRef.current = new Set(current);
-  }, [downloadingModels]);
-
-  // Filter Ollama models based on search query
-  const filteredModels = models.filter((model) => {
-    if (!searchQuery.trim()) return true;
-
-    const query = searchQuery.toLowerCase();
-    const isLoaded = modelConfig.model === model.name;
-    const loadedText = isLoaded ? 'loaded' : '';
-
-    return (
-      model.name.toLowerCase().includes(query) ||
-      model.size.toLowerCase().includes(query) ||
-      loadedText.includes(query)
-    );
-  });
 
   return (
     <div className="space-y-5">
-      <div className="space-y-5">
-        <div>
-          <Label className="block text-sm font-medium text-foreground mb-2">服务商与模型</Label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
-            <Select
-              value={modelConfig.provider}
-              onValueChange={(value) => {
-                const provider = value as ModelConfig['provider'];
-
-                // Clear error state when switching providers
-                setError('');
-
-                // Save current provider's model to localStorage before switching
-                const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
-                if (modelConfig.model) {
-                  map[modelConfig.provider] = modelConfig.model;
-                  localStorage.setItem('providerModelMap', JSON.stringify(map));
-                }
-
-                // Try to restore cached model for the new provider
-                const savedModel = map[provider];
-                const providerModels = modelOptions[provider];
-                const defaultModel = providerModels && providerModels.length > 0
-                  ? providerModels[0]
-                  : '';
-                const model = (savedModel && providerModels?.includes(savedModel))
-                  ? savedModel
-                  : defaultModel;
-
-                setModelConfig({
-                  ...modelConfig,
-                  provider,
-                  model,
-                });
-                // API key is now synced automatically via useEffect watching providerApiKeys
-
-                // Load OpenRouter models only when OpenRouter is selected
-                if (provider === 'openrouter') {
-                  loadOpenRouterModels();
-                }
-
-                // Load Built-in AI models when selected
-                if (provider === 'builtin-ai') {
-                  loadBuiltinAiModels();
-                }
-
-                // Load custom OpenAI config when selected
-                if (provider === 'custom-openai') {
-                  invoke<any>('api_get_custom_openai_config').then((config) => {
-                    if (config) {
-                      setCustomOpenAIEndpoint(config.endpoint || '');
-                      setCustomOpenAIModel(config.model || '');
-                      setCustomOpenAIApiKey(config.apiKey || '');
-                      setCustomMaxTokens(config.maxTokens?.toString() || '');
-                      setCustomTemperature(config.temperature?.toString() || '');
-                      setCustomTopP(config.topP?.toString() || '');
-                    }
-                  }).catch((err) => {
-                    console.error('Failed to load custom OpenAI config:', err);
-                  });
-                }
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="选择服务商" />
-              </SelectTrigger>
-              <SelectContent className="max-h-64 overflow-y-auto">
-                <SelectItem value="builtin-ai">内置 AI（离线，无需 API）</SelectItem>
-                <SelectItem value="claude">Claude</SelectItem>
-                <SelectItem value="custom-openai">自定义服务器（OpenAI）</SelectItem>
-                <SelectItem value="groq">Groq</SelectItem>
-                <SelectItem value="ollama">Ollama</SelectItem>
-                <SelectItem value="openai">OpenAI</SelectItem>
-                <SelectItem value="openrouter">OpenRouter</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {modelConfig.provider !== 'builtin-ai' && modelConfig.provider !== 'custom-openai' && (
-              <Popover open={modelComboboxOpen} onOpenChange={setModelComboboxOpen} modal={true}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    role="combobox"
-                    aria-expanded={modelComboboxOpen}
-                    className="h-10 w-full justify-between font-normal bg-background dark:bg-muted/85"
-                  >
-                    <span className="truncate">
-                      {modelConfig.model || "选择模型…"}
-                    </span>
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[280px] p-0" align="start">
-                  <Command>
-                    <CommandInput placeholder="搜索模型…" />
-                    <CommandList className="max-h-[300px]">
-                      {(modelConfig.provider === 'openrouter' && isLoadingOpenRouter) ||
-                       (modelConfig.provider === 'openai' && isLoadingOpenAI) ||
-                       (modelConfig.provider === 'claude' && isLoadingClaude) ||
-                       (modelConfig.provider === 'groq' && isLoadingGroq) ? (
-                        <div className="py-6 text-center text-sm text-muted-foreground">
-                          <RefreshCw className="mx-auto h-4 w-4 animate-spin mb-2" />
-                          正在加载模型列表…
-                        </div>
-                      ) : (
-                        <>
-                          <CommandEmpty>未找到模型。</CommandEmpty>
-                          <CommandGroup>
-                            {modelOptions[modelConfig.provider]?.map((model) => (
-                              <CommandItem
-                                key={model}
-                                value={model}
-                                onSelect={(currentValue) => {
-                                  setModelConfig((prev: ModelConfig) => ({ ...prev, model: currentValue }));
-                                  setModelComboboxOpen(false);
-                                }}
-                              >
-                                <Check
-                                  className={cn(
-                                    "mr-2 h-4 w-4 text-blue-600 dark:text-blue-400",
-                                    modelConfig.model === model ? "opacity-100" : "opacity-0"
-                                  )}
-                                />
-                                <span className="truncate">{model}</span>
-                              </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        </>
-                      )}
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
+      {/* Protocol Selector */}
+      <div className="space-y-2">
+        <Label className="text-sm font-medium text-foreground flex items-center gap-1.5">
+          <Server className="h-3.5 w-3.5 text-muted-foreground" />
+          <span>自定义服务接口协议</span>
+        </Label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setProtocol('openai');
+              setTestResult(null);
+            }}
+            className={cn(
+              'text-left rounded-lg border p-3 transition-colors cursor-pointer',
+              protocol === 'openai'
+                ? 'border-blue-500 bg-blue-500/10'
+                : 'border-border bg-background hover:border-foreground/30'
             )}
-          </div>
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-foreground">OpenAI 协议</span>
+              <span
+                className={cn(
+                  'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                  protocol === 'openai'
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'border-muted-foreground/40'
+                )}
+              >
+                {protocol === 'openai' && <Check className="h-2.5 w-2.5" />}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+              兼容 Chat Completions（/chat/completions），适用于 OpenAI、DeepSeek、Qwen、vLLM、OneAPI 等服务
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setProtocol('anthropic');
+              setTestResult(null);
+            }}
+            className={cn(
+              'text-left rounded-lg border p-3 transition-colors cursor-pointer',
+              protocol === 'anthropic'
+                ? 'border-blue-500 bg-blue-500/10'
+                : 'border-border bg-background hover:border-foreground/30'
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-foreground">Anthropic 协议</span>
+              <span
+                className={cn(
+                  'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                  protocol === 'anthropic'
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'border-muted-foreground/40'
+                )}
+              >
+                {protocol === 'anthropic' && <Check className="h-2.5 w-2.5" />}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+              兼容 Messages API（/v1/messages），适用于 Claude 官方、代理中转及兼容 Anthropic 协议的服务
+            </p>
+          </button>
+        </div>
+      </div>
+
+      {/* Custom Service Endpoint & Credentials */}
+      <div className="space-y-4 border-t border-border pt-4">
+        <div className="space-y-1">
+          <Label htmlFor="custom-endpoint">端点 URL *</Label>
+          <Input
+            id="custom-endpoint"
+            value={endpoint}
+            onChange={(e) => {
+              setEndpoint(e.target.value);
+              setTestResult(null);
+            }}
+            placeholder={
+              protocol === 'anthropic'
+                ? 'https://api.anthropic.com 或 https://your-proxy.example.com/v1'
+                : 'https://api.openai.com/v1 或 http://localhost:8000/v1'
+            }
+            className={cn(endpointHasSchemeError && 'border-red-500')}
+          />
+          {endpointHasSchemeError ? (
+            <p className="text-xs text-red-600 dark:text-red-400">
+              端点 URL 必须以 http:// 或 https:// 开头
+            </p>
+          ) : resolvedUrlPreview ? (
+            <p className="text-xs text-muted-foreground break-all">
+              实际请求地址：<code className="px-1 py-0.5 rounded bg-muted text-foreground">{resolvedUrlPreview}</code>
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {protocol === 'anthropic'
+                ? '填写 Base URL（自动补全 /v1/messages），也可直接填写完整消息接口地址'
+                : '填写 Base URL（自动补全 /chat/completions），也可直接填写完整对话接口地址'}
+            </p>
+          )}
         </div>
 
-        {/* Custom OpenAI Configuration Section */}
-        {modelConfig.provider === 'custom-openai' && (
-          <div className="space-y-4 border-t pt-4">
-            <div>
-              <Label htmlFor="custom-endpoint">端点 URL *</Label>
-              <Input
-                id="custom-endpoint"
-                value={customOpenAIEndpoint}
-                onChange={(e) => setCustomOpenAIEndpoint(e.target.value)}
-                placeholder="http://localhost:8000/v1"
-                className="mt-1"
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                OpenAI 兼容接口的基础地址（Base URL）
-              </p>
-            </div>
+        <div className="space-y-1">
+          <Label htmlFor="custom-model">模型名称 *</Label>
+          <Input
+            id="custom-model"
+            value={modelName}
+            onChange={(e) => {
+              setModelName(e.target.value);
+              setTestResult(null);
+            }}
+            placeholder={
+              protocol === 'anthropic'
+                ? '例如：claude-sonnet-4-5-20250929、claude-3-5-sonnet-latest'
+                : '例如：gpt-4o、deepseek-chat、qwen-max'
+            }
+          />
+          <p className="text-xs text-muted-foreground">
+            请求自定义服务端时传递的模型标识名称
+          </p>
+        </div>
 
-            <div>
-              <Label htmlFor="custom-model">模型名称 *</Label>
-              <Input
-                id="custom-model"
-                value={customOpenAIModel}
-                onChange={(e) => setCustomOpenAIModel(e.target.value)}
-                placeholder="gpt-4、llama-3-70b 等"
-                className="mt-1"
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                发送请求时使用的模型标识名称
-              </p>
-            </div>
-
-            <div>
-              <Label htmlFor="custom-api-key">API 密钥（可选）</Label>
-              <Input
-                id="custom-api-key"
-                type="password"
-                value={customOpenAIApiKey}
-                onChange={(e) => setCustomOpenAIApiKey(e.target.value)}
-                placeholder="如不需要可留空"
-                className="mt-1"
-              />
-            </div>
-
-            {/* Advanced Options (Collapsible) */}
-            <div>
-              <div
-                className="flex items-center justify-between cursor-pointer py-2"
-                onClick={() => setIsCustomOpenAIAdvancedOpen(!isCustomOpenAIAdvancedOpen)}
-              >
-                <Label className="cursor-pointer">高级选项</Label>
-                {isCustomOpenAIAdvancedOpen ? (
-                  <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                )}
-              </div>
-
-              {isCustomOpenAIAdvancedOpen && (
-                <div className="space-y-3 pl-2 border-l-2 border-muted mt-2">
-                  <div>
-                    <Label htmlFor="custom-max-tokens">最大 Token 数</Label>
-                    <Input
-                      id="custom-max-tokens"
-                      type="number"
-                      value={customMaxTokens}
-                      onChange={(e) => setCustomMaxTokens(e.target.value)}
-                      placeholder="例如 4096"
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="custom-temperature">温度（0.0-2.0）</Label>
-                    <Input
-                      id="custom-temperature"
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="2"
-                      value={customTemperature}
-                      onChange={(e) => setCustomTemperature(e.target.value)}
-                      placeholder="例如 0.7"
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="custom-top-p">Top P（0.0-1.0）</Label>
-                    <Input
-                      id="custom-top-p"
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="1"
-                      value={customTopP}
-                      onChange={(e) => setCustomTopP(e.target.value)}
-                      placeholder="例如 0.9"
-                      className="mt-1"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Test Connection Button */}
+        <div className="space-y-1">
+          <Label htmlFor="custom-api-key">API 密钥（可选）</Label>
+          <div className="relative">
+            <Input
+              id="custom-api-key"
+              type={showApiKey ? 'text' : 'password'}
+              value={apiKey}
+              onChange={(e) => {
+                setApiKey(e.target.value);
+                setTestResult(null);
+              }}
+              placeholder="本地代理或无需鉴权的服务可留空"
+              className="pr-10"
+            />
             <Button
               type="button"
-              variant="outline"
-              size="sm"
-              onClick={testCustomOpenAIConnection}
-              disabled={isTestingConnection || !customOpenAIEndpoint.trim() || !customOpenAIModel.trim()}
-              className="w-full"
+              variant="ghost"
+              size="icon"
+              onClick={() => setShowApiKey((prev) => !prev)}
+              className="absolute inset-y-0 right-0 h-full px-2.5 text-muted-foreground hover:text-foreground"
+              aria-label={showApiKey ? '隐藏 API 密钥' : '显示 API 密钥'}
             >
-              {isTestingConnection ? (
-                <>
-                  <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                  正在测试连接…
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                  测试连接
-                </>
-              )}
+              {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </Button>
           </div>
-        )}
+          <p className="text-xs text-muted-foreground">
+            {protocol === 'anthropic'
+              ? '将通过请求头 x-api-key 发送（同时附带 anthropic-version: 2023-06-01）'
+              : '将通过请求头 Authorization: Bearer 发送'}
+          </p>
+        </div>
 
-        {requiresApiKey && (
-          <div>
-            <Label>API 密钥</Label>
-            <div className="relative mt-1">
-              <Input
-                type={showApiKey ? 'text' : 'password'}
-                value={apiKey || ''}
-                onChange={(e) => setApiKey(e.target.value)}
-                disabled={isApiKeyLocked}
-                placeholder="输入你的 API 密钥"
-                className="pr-24"
-              />
-              {isApiKeyLocked && apiKey?.trim() && (
-                <div
-                  onClick={handleInputClick}
-                  className="absolute inset-0 flex items-center justify-center bg-muted/50 rounded-md cursor-not-allowed"
-                />
-              )}
-              <div className="absolute inset-y-0 right-0 pr-1 flex items-center space-x-1">
-                {apiKey?.trim() && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setIsApiKeyLocked(!isApiKeyLocked)}
-                    className={isLockButtonVibrating ? 'animate-vibrate text-red-500' : ''}
-                    title={isApiKeyLocked ? '解锁后可编辑' : '锁定以防止误改'}
-                  >
-                    {isApiKeyLocked ? <Lock /> : <Unlock />}
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setShowApiKey(!showApiKey)}
-                >
-                  {showApiKey ? <EyeOff /> : <Eye />}
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {modelConfig.provider === 'ollama' && (
-          <div>
-            <div
-              className="flex items-center justify-between cursor-pointer py-2"
-              onClick={() => setIsEndpointSectionCollapsed(!isEndpointSectionCollapsed)}
-            >
-              <Label className="cursor-pointer">自定义端点（可选）</Label>
-              {isEndpointSectionCollapsed ? (
-                <ChevronDown className="h-4 w-4 text-muted-foreground" />
-              ) : (
-                <ChevronUp className="h-4 w-4 text-muted-foreground" />
-              )}
-            </div>
-
-            {!isEndpointSectionCollapsed && (
-              <>
-                <p className="text-sm text-muted-foreground mt-1 mb-2">
-                  留空则使用默认地址，或输入自定义端点（例如 http://x.yy.zz:11434）
-                </p>
-                <div className="flex gap-2 mt-1">
-                  <div className="relative flex-1">
-                    <Input
-                      type="url"
-                      value={ollamaEndpoint}
-                      onChange={(e) => {
-                        setOllamaEndpoint(e.target.value);
-                        // Clear models and errors when endpoint changes to avoid showing stale data
-                        if (e.target.value.trim() !== lastFetchedEndpoint.trim()) {
-                          setModels([]);
-                          setError(''); // Clear error state
-                        }
-                      }}
-                      placeholder="http://localhost:11434"
-                      className={cn(
-                        "pr-10",
-                        endpointValidationState === 'invalid' && "border-red-500"
-                      )}
-                    />
-                    {endpointValidationState === 'valid' && (
-                      <CheckCircle2 className="absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-green-500" />
-                    )}
-                    {endpointValidationState === 'invalid' && (
-                      <XCircle className="absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-red-500" />
-                    )}
-                  </div>
-                  <Button
-                    type="button"
-                    size={'sm'}
-                    onClick={() => fetchOllamaModels()}
-                    disabled={isLoadingOllama}
-                    variant="outline"
-                    className="whitespace-nowrap"
-                  >
-                    {isLoadingOllama ? (
-                      <>
-                        <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                        获取中…
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw className="mr-2 h-4 w-4" />
-                        获取模型
-                      </>
-                    )}
-                  </Button>
-                </div>
-                {ollamaEndpointChanged && !error && (
-                  <Alert className="mt-3 border-yellow-500 bg-yellow-50 dark:bg-yellow-950/40">
-                    <AlertDescription className="text-yellow-800 dark:text-yellow-300">
-                      端点地址已变更，保存前请先点击「获取模型」以加载新端点的模型列表。
-                    </AlertDescription>
-                  </Alert>
-                )}
-              </>
+        {/* Advanced Options (Collapsible) */}
+        <div className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between py-1 text-left cursor-pointer"
+            onClick={() => setIsAdvancedOpen((prev) => !prev)}
+          >
+            <span className="text-xs font-medium text-foreground">高级采样参数（可选）</span>
+            {isAdvancedOpen ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground" />
             )}
-          </div>
-        )}
+          </button>
 
-        {modelConfig.provider === 'ollama' && (
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="text-sm font-bold">可用的 Ollama 模型</h4>
-              {lastFetchedEndpoint && models.length > 0 && (
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="text-muted-foreground">使用中：</span>
-                  <code className="px-2 py-1 bg-muted rounded text-xs">
-                    {lastFetchedEndpoint || 'http://localhost:11434'}
-                  </code>
-                </div>
-              )}
-            </div>
-            {models.length > 0 && (
-              <div className="mb-4">
+          {isAdvancedOpen && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2.5 mt-2 border-t border-border/60">
+              <div className="space-y-1">
+                <Label htmlFor="custom-max-tokens" className="text-xs">
+                  最大 Token 数
+                </Label>
                 <Input
-                  placeholder="搜索模型…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full"
+                  id="custom-max-tokens"
+                  type="number"
+                  min="1"
+                  value={maxTokens}
+                  onChange={(e) => setMaxTokens(e.target.value)}
+                  placeholder={protocol === 'anthropic' ? '默认 8192' : '例如 4096'}
+                  className="h-8 text-xs bg-background"
                 />
               </div>
-            )}
-            {isLoadingOllama ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <RefreshCw className="mx-auto h-8 w-8 animate-spin mb-2" />
-                正在加载模型…
+              <div className="space-y-1">
+                <Label htmlFor="custom-temperature" className="text-xs">
+                  温度（0.0 - {protocol === 'anthropic' ? '1.0' : '2.0'}）
+                </Label>
+                <Input
+                  id="custom-temperature"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max={protocol === 'anthropic' ? '1' : '2'}
+                  value={temperature}
+                  onChange={(e) => setTemperature(e.target.value)}
+                  placeholder="例如 0.7"
+                  className="h-8 text-xs bg-background"
+                />
               </div>
-            ) : models.length === 0 ? (
-              <div className="space-y-3">
-                {ollamaNotInstalled ? (
-                  /* Show Ollama download link when not installed */
-                  <div className="space-y-4">
-                    <Alert className="border-orange-500 bg-orange-50 dark:bg-orange-950/40">
-                      <AlertDescription className="text-orange-800 dark:text-orange-300">
-                        未检测到 Ollama 或服务未运行，请先下载并安装 Ollama 以使用本地模型。
-                      </AlertDescription>
-                    </Alert>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      onClick={openOllamaDownload}
-                      className="w-full bg-blue-600 hover:bg-blue-700"
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4" />
-                      下载 Ollama
-                    </Button>
-                    <div className="text-sm text-muted-foreground text-center">
-                      安装并启动 Ollama 后，请重启本应用并点击「获取模型」继续。
-                    </div>
-                  </div>
-                ) : (
-                  /* Show model download option when Ollama is installed but no models */
-                  <>
-                    <Alert className="mb-4">
-                      <AlertDescription>
-                        {ollamaEndpointChanged
-                          ? '端点地址已变更，请点击「获取模型」以加载新端点的模型列表。'
-                          : '未找到可用模型，请下载推荐模型或点击「获取模型」加载本地 Ollama 模型。'}
-                      </AlertDescription>
-                    </Alert>
-                    {!ollamaEndpointChanged && (
-                      <div className="space-y-3">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={downloadRecommendedModel}
-                          disabled={isDownloading('gemma3:1b')}
-                          className="w-full"
-                        >
-                          {isDownloading('gemma3:1b') ? (
-                            <>
-                              <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                              正在下载 gemma3:1b…
-                            </>
-                          ) : (
-                            <>
-                              <Download className="mr-2 h-4 w-4" />
-                              下载 gemma3:1b（推荐，约 800MB）
-                            </>
-                          )}
-                        </Button>
-
-                        {/* Show progress for gemma3:1b download */}
-                        {isDownloading('gemma3:1b') && getProgress('gemma3:1b') !== undefined && (
-                          <div className="bg-background rounded-md border p-3">
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-sm font-medium text-blue-600 dark:text-blue-400">正在下载 gemma3:1b</span>
-                              <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
-                                {Math.round(getProgress('gemma3:1b')!)}%
-                              </span>
-                            </div>
-                            <div className="w-full h-2 bg-border rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full transition-all duration-300"
-                                style={{ width: `${getProgress('gemma3:1b')}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
+              <div className="space-y-1">
+                <Label htmlFor="custom-top-p" className="text-xs">
+                  Top P（0.0 - 1.0）
+                </Label>
+                <Input
+                  id="custom-top-p"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="1"
+                  value={topP}
+                  onChange={(e) => setTopP(e.target.value)}
+                  placeholder="例如 0.9"
+                  className="h-8 text-xs bg-background"
+                />
               </div>
-            ) : !ollamaEndpointChanged && (
-              <ScrollArea className="max-h-[calc(100vh-450px)] overflow-y-auto pr-4">
-                {filteredModels.length === 0 ? (
-                  <Alert>
-                    <AlertDescription>
-                      未找到匹配「{searchQuery}」的模型，请尝试其他搜索关键词。
-                    </AlertDescription>
-                  </Alert>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {filteredModels.map((model) => {
-                      const progress = getProgress(model.name);
-                      const modelIsDownloading = isDownloading(model.name);
-                      const isSelected = modelConfig.model === model.name;
+            </div>
+          )}
+        </div>
 
-                      return (
-                        <div
-                          key={model.id}
-                          className={cn(
-                            'p-3.5 rounded-lg border transition-all',
-                            isSelected
-                              ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm'
-                              : 'bg-muted/50 border-border hover:border-foreground/30 hover:bg-accent/40',
-                            !modelIsDownloading && 'cursor-pointer'
-                          )}
-                          onClick={() => {
-                            if (!modelIsDownloading) {
-                              setModelConfig((prev: ModelConfig) => ({ ...prev, model: model.name }))
-                            }
-                          }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-sm text-foreground truncate">{model.name}</span>
-                            <span className="px-2 py-0.5 rounded bg-secondary border border-border font-mono text-xs text-muted-foreground shrink-0">
-                              {model.size}
-                            </span>
-                          </div>
-
-                          {/* Progress bar for downloading models */}
-                          {modelIsDownloading && progress !== undefined && (
-                            <div className="mt-3 pt-3 border-t border-border">
-                              <div className="flex items-center justify-between mb-2">
-                                <span className="text-sm font-medium text-blue-600 dark:text-blue-400">正在下载…</span>
-                                <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">{Math.round(progress)}%</span>
-                              </div>
-                              <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full transition-all duration-300"
-                                  style={{ width: `${progress}%` }}
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </ScrollArea>
+        {/* Inline Connection Test Feedback */}
+        {testResult && (
+          <div
+            className={cn(
+              'flex items-start gap-2 rounded-lg border px-3 py-2 text-xs',
+              testResult.ok
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
             )}
-          </div>
-        )}
-
-        {/* Built-in AI Models Section */}
-        {modelConfig.provider === 'builtin-ai' && (
-          <div className="mt-6">
-            <BuiltInModelManager
-              selectedModel={modelConfig.model}
-              layout={layout}
-              onModelSelect={(model) =>
-                setModelConfig((prev: ModelConfig) => ({ ...prev, model }))
-              }
-            />
+          >
+            {testResult.ok ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+            ) : (
+              <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            )}
+            <span className="break-all">{testResult.message}</span>
           </div>
         )}
       </div>
 
-      <div className="pt-4 border-t border-border flex justify-end">
+      {/* Footer Actions */}
+      <div className="pt-4 border-t border-border flex flex-wrap items-center justify-between gap-2">
         <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void handleTestConnection()}
+          disabled={isTestingConnection || isFormInvalid}
+        >
+          {isTestingConnection ? (
+            <>
+              <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+              正在测试连接…
+            </>
+          ) : (
+            <>
+              <CheckCircle2 className="mr-2 h-4 w-4" />
+              测试连接
+            </>
+          )}
+        </Button>
+
+        <Button
+          type="button"
           className={cn(
-            'px-5 text-sm font-medium text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500',
-            isDoneDisabled
+            'px-5 text-sm font-medium text-white rounded-lg',
+            isFormInvalid || isSaving
               ? 'bg-secondary text-muted-foreground border border-border cursor-not-allowed hover:bg-secondary'
               : 'bg-blue-600 hover:bg-blue-700 shadow-sm'
           )}
-          onClick={handleSave}
-          disabled={isDoneDisabled}
+          onClick={() => void handleSave()}
+          disabled={isFormInvalid || isSaving}
         >
-          保存配置
+          {isSaving ? '正在保存…' : '保存配置'}
         </Button>
       </div>
     </div>

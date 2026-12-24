@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
 import { DiarizationModelSettings } from '@/components/DiarizationModelSettings';
+import { SummaryTemplateManagerDialog } from '@/components/SummaryTemplateManagerDialog';
+import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
   Select,
@@ -15,13 +17,24 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  DEFAULT_SUMMARY_TEMPLATE_ID,
   DEFAULT_WORKFLOW_PREFERENCES,
   WORKFLOW_PREFS_UPDATED_EVENT,
   WorkflowPreferences,
   loadWorkflowPreferences,
   saveWorkflowPreferences,
 } from '@/lib/workflow-preferences';
-import { Bot, Sparkles } from 'lucide-react';
+import {
+  SUMMARY_TEMPLATES_UPDATED_EVENT,
+  SummaryTemplateInfo,
+  listSummaryTemplates,
+} from '@/lib/summary-templates';
+import {
+  isCustomSummaryProvider,
+  protocolToProvider,
+  resolveCustomProtocol,
+} from '@/services/configService';
+import { Bot, Eye, FileText, Pencil, Plus, Sparkles, Star } from 'lucide-react';
 
 interface SummaryModelSettingsProps {
   refetchTrigger?: number; // Change this to trigger refetch
@@ -29,39 +42,71 @@ interface SummaryModelSettingsProps {
 
 export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsProps) {
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
-    provider: 'ollama',
-    model: 'llama3.2:latest',
+    provider: 'custom-openai',
+    model: '',
     whisperModel: 'large-v3',
     apiKey: null,
-    ollamaEndpoint: null
+    ollamaEndpoint: null,
+    customProtocol: 'openai',
   });
   const [workflowPrefs, setWorkflowPrefs] = useState<WorkflowPreferences>(
     DEFAULT_WORKFLOW_PREFERENCES
   );
   const [savingWorkflow, setSavingWorkflow] = useState(false);
-  const [availableTemplates, setAvailableTemplates] = useState<
-    Array<{ id: string; name: string; description: string }>
-  >([]);
+  const [availableTemplates, setAvailableTemplates] = useState<SummaryTemplateInfo[]>([]);
+  const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
+  const [templateManagerInitialId, setTemplateManagerInitialId] = useState<string | null>(null);
+  const [templateManagerMode, setTemplateManagerMode] = useState<'preview' | 'edit' | 'create'>('preview');
+
+  const reloadTemplates = useCallback(async () => {
+    try {
+      const list = await listSummaryTemplates();
+      setAvailableTemplates(list);
+      setWorkflowPrefs((prev) => {
+        if (list.length > 0 && !list.some((t) => t.id === prev.defaultSummaryTemplateId)) {
+          const fallbackId =
+            list.find((t) => t.id === DEFAULT_SUMMARY_TEMPLATE_ID)?.id ?? list[0].id;
+          void saveWorkflowPreferences({ defaultSummaryTemplateId: fallbackId }).catch(() => {});
+          return { ...prev, defaultSummaryTemplateId: fallbackId };
+        }
+        return prev;
+      });
+    } catch (err) {
+      console.warn('Failed to load summary templates:', err);
+    }
+  }, []);
 
   useEffect(() => {
     void loadWorkflowPreferences().then(setWorkflowPrefs);
-    void invoke<Array<{ id: string; name: string; description: string }>>('api_list_templates')
-      .then(setAvailableTemplates)
-      .catch((err) => console.warn('Failed to load summary templates:', err));
+    void reloadTemplates();
 
     const handleWorkflowSync = (event: Event) => {
       const custom = event as CustomEvent<WorkflowPreferences>;
       if (custom.detail) setWorkflowPrefs(custom.detail);
     };
+    const handleTemplatesSync = () => {
+      void reloadTemplates();
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener(WORKFLOW_PREFS_UPDATED_EVENT, handleWorkflowSync);
+      window.addEventListener(SUMMARY_TEMPLATES_UPDATED_EVENT, handleTemplatesSync);
     }
     return () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener(WORKFLOW_PREFS_UPDATED_EVENT, handleWorkflowSync);
+        window.removeEventListener(SUMMARY_TEMPLATES_UPDATED_EVENT, handleTemplatesSync);
       }
     };
-  }, []);
+  }, [reloadTemplates]);
+
+  const openTemplateManager = (
+    templateId: string | null,
+    mode: 'preview' | 'edit' | 'create' = 'preview'
+  ) => {
+    setTemplateManagerInitialId(templateId);
+    setTemplateManagerMode(mode);
+    setTemplateManagerOpen(true);
+  };
 
   const handleAutoSummaryToggle = async (enabled: boolean) => {
     setSavingWorkflow(true);
@@ -103,34 +148,24 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
     try {
       const data = await invoke('api_get_model_config') as any;
       if (data && data.provider !== null) {
-        // Fetch API key if not included and provider requires it
-        if (data.provider !== 'ollama' && data.provider !== 'builtin-ai' && !data.apiKey) {
-          try {
-            const apiKeyData = await invoke('api_get_api_key', {
-              provider: data.provider
-            }) as string;
-            data.apiKey = apiKeyData;
-          } catch (err) {
-            console.error('Failed to fetch API key:', err);
-          }
-        }
-        // Fetch Custom OpenAI config if that's the active provider
-        if (data.provider === 'custom-openai') {
+        // Fetch Custom LLM service config (OpenAI or Anthropic protocol)
+        if (isCustomSummaryProvider(data.provider)) {
           try {
             const customConfig = (await invoke('api_get_custom_openai_config')) as any;
             if (customConfig) {
-              data.customOpenAIDisplayName = customConfig.displayName || null;
+              const protocol = resolveCustomProtocol(data.provider, customConfig.protocol);
+              data.provider = protocolToProvider(protocol);
+              data.customProtocol = protocol;
               data.customOpenAIEndpoint = customConfig.endpoint || null;
               data.customOpenAIModel = customConfig.model || null;
               data.customOpenAIApiKey = customConfig.apiKey || null;
-              data.maxTokens = customConfig.maxTokens || null;
-              data.temperature = customConfig.temperature || null;
-              data.topP = customConfig.topP || null;
-              // For custom-openai, model field should match customOpenAIModel
+              data.maxTokens = customConfig.maxTokens ?? null;
+              data.temperature = customConfig.temperature ?? null;
+              data.topP = customConfig.topP ?? null;
               data.model = customConfig.model || data.model;
             }
           } catch (err) {
-            console.error('Failed to fetch custom OpenAI config:', err);
+            console.error('Failed to fetch custom LLM config:', err);
           }
         }
         setModelConfig(data);
@@ -249,27 +284,171 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
                   自动生成摘要与新打开会议详情时默认使用的结构化模板
                 </div>
               </div>
-              <div className="sm:w-60 shrink-0">
-                <Select
-                  value={workflowPrefs.defaultSummaryTemplateId}
-                  onValueChange={(value) => void handleDefaultTemplateChange(value)}
-                  disabled={savingWorkflow}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="w-56">
+                  <Select
+                    value={workflowPrefs.defaultSummaryTemplateId}
+                    onValueChange={(value) => void handleDefaultTemplateChange(value)}
+                    disabled={savingWorkflow}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="选择默认模板" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableTemplates.map((template) => (
+                        <SelectItem key={template.id} value={template.id}>
+                          {template.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    openTemplateManager(workflowPrefs.defaultSummaryTemplateId, 'preview')
+                  }
+                  className="h-9 px-2.5 text-xs gap-1 shrink-0"
+                  title="预览当前默认模板的输出框架"
                 >
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="选择默认模板" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableTemplates.map((template) => (
-                      <SelectItem key={template.id} value={template.id}>
-                        {template.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>预览</span>
+                </Button>
               </div>
             </div>
           )}
         </div>
+      </div>
+
+      {/* Summary Templates Library & Framework Management Card */}
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-lg bg-purple-500/15 border border-purple-500/25 flex items-center justify-center text-purple-600 dark:text-purple-400 shrink-0 mt-0.5">
+              <FileText className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-foreground">摘要模板管理</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                预览每个模板的摘要输出框架，自由编辑内置或自定义模板的章节与提取要求，或创建新的自定义模板。
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => openTemplateManager(null, 'create')}
+            className="h-8 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white gap-1.5 shrink-0 self-start"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>新建自定义模板</span>
+          </Button>
+        </div>
+
+        {availableTemplates.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+            暂无可展示的摘要模板，点击上方「新建自定义模板」开始创建。
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {availableTemplates.map((template) => {
+              const isDefault = workflowPrefs.defaultSummaryTemplateId === template.id;
+              const isCustomOnly = template.is_builtin === false;
+              const isModifiedBuiltin = Boolean(template.is_builtin && template.is_customized);
+
+              return (
+                <div
+                  key={template.id}
+                  className={`rounded-lg border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                    isDefault
+                      ? 'border-blue-500/50 bg-blue-500/5'
+                      : 'border-border bg-muted/25 hover:border-foreground/25'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <span className="text-sm font-medium text-foreground truncate">
+                          {template.name}
+                        </span>
+                        {isDefault && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                            默认
+                          </span>
+                        )}
+                        {isCustomOnly ? (
+                          <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-purple-700 dark:text-purple-300">
+                            自定义
+                          </span>
+                        ) : isModifiedBuiltin ? (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                            内置·已自定义
+                          </span>
+                        ) : (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            内置
+                          </span>
+                        )}
+                      </div>
+                      {typeof template.section_count === 'number' && (
+                        <span className="text-[11px] text-muted-foreground shrink-0">
+                          {template.section_count} 节
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                      {template.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openTemplateManager(template.id, 'preview')}
+                        className="h-7 px-2 text-xs gap-1"
+                        aria-label={`预览 ${template.name} 框架`}
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>预览框架</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openTemplateManager(template.id, 'edit')}
+                        className="h-7 px-2 text-xs gap-1"
+                        aria-label={`编辑 ${template.name} 框架`}
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>编辑</span>
+                      </Button>
+                    </div>
+
+                    {!isDefault && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={savingWorkflow}
+                        onClick={() => void handleDefaultTemplateChange(template.id)}
+                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                      >
+                        <Star className="w-3 h-3" />
+                        <span>设为默认</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <SummaryLanguageSettings />
@@ -284,7 +463,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
           <div>
             <h3 className="text-base font-semibold text-foreground">摘要模型配置</h3>
             <p className="text-sm text-muted-foreground mt-0.5">
-              配置用于生成会议摘要的本地或云端大语言模型。
+              配置用于生成会议摘要与术语校对的自定义模型服务（支持 OpenAI 协议与 Anthropic 协议）。
             </p>
           </div>
         </div>
@@ -296,6 +475,16 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
           skipInitialFetch={true}
         />
       </div>
+
+      <SummaryTemplateManagerDialog
+        open={templateManagerOpen}
+        onOpenChange={setTemplateManagerOpen}
+        initialTemplateId={templateManagerInitialId}
+        initialMode={templateManagerMode}
+        defaultTemplateId={workflowPrefs.defaultSummaryTemplateId}
+        onSetDefaultTemplate={handleDefaultTemplateChange}
+        onTemplatesChanged={setAvailableTemplates}
+      />
     </div>
   );
 }

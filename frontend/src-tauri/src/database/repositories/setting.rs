@@ -72,10 +72,10 @@ impl SettingsRepository {
         provider: &str,
         api_key: &str,
     ) -> std::result::Result<(), sqlx::Error> {
-        // Custom OpenAI uses JSON config (customOpenAIConfig) instead of a separate API key column
-        if provider == "custom-openai" {
+        // Custom providers use JSON config (customOpenAIConfig) instead of a separate API key column
+        if provider == "custom-openai" || provider == "custom-anthropic" {
             return Err(sqlx::Error::Protocol(
-                "custom-openai provider should use save_custom_openai_config() instead of save_api_key()".into(),
+                "custom provider should use save_custom_openai_config() instead of save_api_key()".into(),
             ));
         }
 
@@ -111,8 +111,8 @@ impl SettingsRepository {
         pool: &SqlitePool,
         provider: &str,
     ) -> std::result::Result<Option<String>, sqlx::Error> {
-        // Custom OpenAI uses JSON config - extract API key from there
-        if provider == "custom-openai" {
+        // Custom providers use JSON config - extract API key from there
+        if provider == "custom-openai" || provider == "custom-anthropic" {
             let config = Self::get_custom_openai_config(pool).await?;
             return Ok(config.and_then(|c| c.api_key));
         }
@@ -235,8 +235,8 @@ impl SettingsRepository {
         pool: &SqlitePool,
         provider: &str,
     ) -> std::result::Result<(), sqlx::Error> {
-        // Custom OpenAI uses JSON config - clear the entire config
-        if provider == "custom-openai" {
+        // Custom providers use JSON config - clear the entire config
+        if provider == "custom-openai" || provider == "custom-anthropic" {
             sqlx::query("UPDATE settings SET customOpenAIConfig = NULL WHERE id = '1'")
                 .execute(pool)
                 .await?;
@@ -329,15 +329,22 @@ impl SettingsRepository {
                 format!("Failed to serialize config to JSON: {}", e).into()
             ))?;
 
+        let provider_id = if config.protocol.eq_ignore_ascii_case("anthropic") {
+            "custom-anthropic"
+        } else {
+            "custom-openai"
+        };
+
         // Upsert into settings table
         sqlx::query(
             r#"
             INSERT INTO settings (id, provider, model, whisperModel, customOpenAIConfig)
-            VALUES ('1', 'custom-openai', $1, 'large-v3', $2)
+            VALUES ('1', $1, $2, 'large-v3', $3)
             ON CONFLICT(id) DO UPDATE SET
                 customOpenAIConfig = excluded.customOpenAIConfig
             "#,
         )
+        .bind(provider_id)
         .bind(&config.model)
         .bind(config_json)
         .execute(pool)

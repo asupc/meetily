@@ -101,13 +101,39 @@ pub struct MessageContent {
     pub reasoning_content: Option<String>,
 }
 
-// Claude-specific request structure
+// Claude / Anthropic Messages API request structure
 #[derive(Debug, Serialize)]
 pub struct ClaudeRequest {
     pub model: String,
     pub max_tokens: u32,
     pub system: String,
     pub messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f32>,
+}
+
+/// Normalize a custom OpenAI-compatible base URL into its chat completions endpoint.
+pub fn build_openai_chat_completions_url(endpoint: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else {
+        format!("{}/chat/completions", trimmed)
+    }
+}
+
+/// Normalize a custom Anthropic-compatible base URL into its Messages API endpoint.
+pub fn build_anthropic_messages_url(endpoint: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if trimmed.ends_with("/messages") {
+        trimmed.to_string()
+    } else if trimmed.ends_with("/v1") {
+        format!("{}/messages", trimmed)
+    } else {
+        format!("{}/v1/messages", trimmed)
+    }
 }
 
 // Claude-specific response structure
@@ -220,6 +246,7 @@ pub enum LLMProvider {
     OpenRouter,
     BuiltInAI,
     CustomOpenAI,
+    CustomAnthropic,
 }
 
 impl LLMProvider {
@@ -233,8 +260,19 @@ impl LLMProvider {
             "openrouter" => Ok(Self::OpenRouter),
             "builtin-ai" | "local-llama" | "localllama" => Ok(Self::BuiltInAI),
             "custom-openai" => Ok(Self::CustomOpenAI),
+            "custom-anthropic" => Ok(Self::CustomAnthropic),
             _ => Err(format!("Unsupported LLM provider: {}", s)),
         }
+    }
+
+    /// Returns true if this provider uses the Anthropic Messages protocol.
+    pub fn is_anthropic_protocol(&self) -> bool {
+        matches!(self, Self::Claude | Self::CustomAnthropic)
+    }
+
+    /// Returns true if this provider loads its endpoint and credentials from custom service config.
+    pub fn is_custom(&self) -> bool {
+        matches!(self, Self::CustomOpenAI | Self::CustomAnthropic)
     }
 }
 
@@ -322,11 +360,32 @@ pub(crate) async fn generate_summary(
         }
         LLMProvider::CustomOpenAI => {
             let endpoint = custom_openai_endpoint
-                .ok_or_else(|| "Custom OpenAI endpoint not configured".to_string())?;
+                .ok_or_else(|| "尚未配置自定义 OpenAI 服务端点".to_string())?;
             (
-                format!("{}/chat/completions", endpoint.trim_end_matches('/')),
+                build_openai_chat_completions_url(endpoint),
                 header::HeaderMap::new(),
             )
+        }
+        LLMProvider::CustomAnthropic => {
+            let endpoint = custom_openai_endpoint
+                .ok_or_else(|| "尚未配置自定义 Anthropic 服务端点".to_string())?;
+            let mut header_map = header::HeaderMap::new();
+            if !api_key.trim().is_empty() {
+                header_map.insert(
+                    "x-api-key",
+                    api_key
+                        .trim()
+                        .parse()
+                        .map_err(|_| "API 密钥格式无效".to_string())?,
+                );
+            }
+            header_map.insert(
+                "anthropic-version",
+                "2023-06-01"
+                    .parse()
+                    .map_err(|_| "Invalid anthropic version".to_string())?,
+            );
+            (build_anthropic_messages_url(endpoint), header_map)
         }
         LLMProvider::Claude => {
             let mut header_map = header::HeaderMap::new();
@@ -350,8 +409,10 @@ pub(crate) async fn generate_summary(
         }
     };
 
-    // Add authorization header for non-Claude providers
-    if provider != &LLMProvider::Claude {
+    // Add authorization header for non-Anthropic providers
+    if !provider.is_anthropic_protocol()
+        && !(provider == &LLMProvider::CustomOpenAI && api_key.trim().is_empty())
+    {
         headers.insert(
             header::AUTHORIZATION,
             format!("Bearer {}", api_key)
@@ -366,8 +427,8 @@ pub(crate) async fn generate_summary(
             .map_err(|_| "Invalid content type".to_string())?,
     );
 
-    // Build request body based on provider
-    let request_body = if provider != &LLMProvider::Claude {
+    // Build request body based on protocol
+    let request_body = if !provider.is_anthropic_protocol() {
         build_openai_compat_chat_body(
             provider,
             model_name,
@@ -378,16 +439,23 @@ pub(crate) async fn generate_summary(
             top_p,
         )
     } else {
+        let is_custom_anthropic = *provider == LLMProvider::CustomAnthropic;
         serde_json::json!(ClaudeRequest {
             system: system_prompt.to_string(),
             model: model_name.to_string(),
             // Shared budget: on models with thinking enabled by default this
             // covers thinking tokens as well as the answer.
-            max_tokens: 8192,
+            max_tokens: if is_custom_anthropic {
+                max_tokens.unwrap_or(8192)
+            } else {
+                8192
+            },
             messages: vec![ChatMessage {
                 role: "user".to_string(),
                 content: user_prompt.to_string(),
-            }]
+            }],
+            temperature: if is_custom_anthropic { temperature } else { None },
+            top_p: if is_custom_anthropic { top_p } else { None },
         })
     };
 
@@ -486,8 +554,8 @@ pub(crate) async fn generate_summary(
         ));
     }
 
-    // Parse response based on provider
-    if provider == &LLMProvider::Claude {
+    // Parse response based on protocol
+    if provider.is_anthropic_protocol() {
         let chat_response = await_or_cancel(
             response.json::<ClaudeChatResponse>(),
             cancellation_token,
@@ -495,7 +563,7 @@ pub(crate) async fn generate_summary(
         .await?
         .map_err(|e| format!("解析大模型响应失败：{}", e))?;
 
-        info!("🐞 LLM Response received from Claude");
+        info!("🐞 LLM Response received from {}", provider_name(provider));
 
         let completion = chat_response
             .completion()
@@ -976,6 +1044,90 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn custom_endpoint_url_builders_handle_base_and_full_paths() {
+        assert_eq!(
+            build_openai_chat_completions_url("https://api.example.com/v1/"),
+            "https://api.example.com/v1/chat/completions"
+        );
+        assert_eq!(
+            build_openai_chat_completions_url("https://api.example.com/v1/chat/completions"),
+            "https://api.example.com/v1/chat/completions"
+        );
+        assert_eq!(
+            build_anthropic_messages_url("https://api.anthropic.com"),
+            "https://api.anthropic.com/v1/messages"
+        );
+        assert_eq!(
+            build_anthropic_messages_url("https://api.anthropic.com/v1/"),
+            "https://api.anthropic.com/v1/messages"
+        );
+        assert_eq!(
+            build_anthropic_messages_url("https://proxy.example.com/v1/messages"),
+            "https://proxy.example.com/v1/messages"
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_anthropic_sends_messages_request_and_parses_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut stream).await;
+            let raw_headers = std::str::from_utf8(&request).unwrap();
+            assert!(raw_headers.starts_with("POST /v1/messages HTTP/1.1"));
+            assert!(raw_headers.to_ascii_lowercase().contains("x-api-key: sk-ant-test"));
+            assert!(raw_headers.to_ascii_lowercase().contains("anthropic-version: 2023-06-01"));
+
+            let body = request_json(&request);
+            assert_eq!(body["model"], "claude-sonnet-4-5-20250929");
+            assert_eq!(body["max_tokens"], 2048);
+            assert_eq!(body["system"], "system prompt");
+            assert_eq!(body["messages"][0]["role"], "user");
+            assert_eq!(body["messages"][0]["content"], "user prompt");
+            assert_eq!(body["temperature"].as_f64(), Some(0.5_f32 as f64));
+
+            let response_body = br#"{"content":[{"type":"text","text":"Anthropic summary."}]}"#;
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            );
+            stream.write_all(headers.as_bytes()).await.unwrap();
+            stream.write_all(response_body).await.unwrap();
+            stream.flush().await.unwrap();
+        });
+
+        let endpoint = format!("http://{address}");
+        let completion = generate_summary(
+            &Client::new(),
+            &LLMProvider::CustomAnthropic,
+            "claude-sonnet-4-5-20250929",
+            "sk-ant-test",
+            "system prompt",
+            "user prompt",
+            None,
+            Some(&endpoint),
+            Some(2048),
+            Some(0.5),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(
+            completion,
+            LlmCompletion {
+                content: "Anthropic summary.".to_string(),
+                reasoning_stripped: false,
+            }
+        );
+    }
 }
 
 /// Helper function to get provider name for logging
@@ -988,5 +1140,6 @@ fn provider_name(provider: &LLMProvider) -> &str {
         LLMProvider::BuiltInAI => "Built-in AI",
         LLMProvider::OpenRouter => "OpenRouter",
         LLMProvider::CustomOpenAI => "Custom OpenAI",
+        LLMProvider::CustomAnthropic => "Custom Anthropic",
     }
 }

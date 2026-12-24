@@ -408,7 +408,7 @@ pub async fn proofread_meeting_transcripts(
 
     let api_key = if provider == LLMProvider::Ollama
         || provider == LLMProvider::BuiltInAI
-        || provider == LLMProvider::CustomOpenAI
+        || provider.is_custom()
     {
         String::new()
     } else {
@@ -431,30 +431,42 @@ pub async fn proofread_meeting_transcripts(
     };
 
     let (
+        effective_provider,
         custom_openai_endpoint,
         custom_openai_api_key,
         custom_openai_max_tokens,
         custom_openai_temperature,
         custom_openai_top_p,
-    ) = if provider == LLMProvider::CustomOpenAI {
+    ) = if provider.is_custom() {
         match SettingsRepository::get_custom_openai_config(pool).await {
-            Ok(Some(cfg)) => (
-                Some(cfg.endpoint),
-                cfg.api_key,
-                cfg.max_tokens.map(|t| t as u32),
-                cfg.temperature,
-                cfg.top_p,
-            ),
-            Ok(None) => {
-                return Err("已选择自定义 OpenAI 服务商，但尚未保存相关配置".to_string());
+            Ok(Some(cfg)) => {
+                let resolved_provider = if cfg.protocol.eq_ignore_ascii_case("anthropic")
+                    || provider == LLMProvider::CustomAnthropic
+                {
+                    LLMProvider::CustomAnthropic
+                } else {
+                    LLMProvider::CustomOpenAI
+                };
+                (
+                    resolved_provider,
+                    Some(cfg.endpoint),
+                    cfg.api_key,
+                    cfg.max_tokens.map(|t| t as u32),
+                    cfg.temperature,
+                    cfg.top_p,
+                )
             }
-            Err(e) => return Err(format!("读取自定义 OpenAI 配置失败：{}", e)),
+            Ok(None) => {
+                return Err("尚未保存自定义模型服务配置，请先在「设置 → 摘要」中完成配置".to_string());
+            }
+            Err(e) => return Err(format!("读取自定义模型配置失败：{}", e)),
         }
     } else {
-        (None, None, None, None, None)
+        (provider.clone(), None, None, None, None, None)
     };
+    let provider = effective_provider;
 
-    let final_api_key = if provider == LLMProvider::CustomOpenAI {
+    let final_api_key = if provider.is_custom() {
         custom_openai_api_key.unwrap_or_default()
     } else {
         api_key

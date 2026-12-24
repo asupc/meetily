@@ -3,7 +3,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode, useRef } from 'react';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
-import { configService, ModelConfig } from '@/services/configService';
+import {
+  configService,
+  isCustomSummaryProvider,
+  ModelConfig,
+  protocolToProvider,
+  resolveCustomProtocol,
+} from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
@@ -95,12 +101,13 @@ const ConfigContext = createContext<ConfigContextType | undefined>(undefined);
 
 
 export function ConfigProvider({ children }: { children: ReactNode }) {
-  // Model configuration state
+  // Model configuration state (custom service only: OpenAI or Anthropic protocol)
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
-    provider: 'ollama',
-    model: 'llama3.2:latest',
+    provider: 'custom-openai',
+    model: '',
     whisperModel: 'large-v3',
-    ollamaEndpoint: null
+    ollamaEndpoint: null,
+    customProtocol: 'openai',
   });
   const [isModelConfigLoading, setIsModelConfigLoading] = useState(true);
 
@@ -167,8 +174,11 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const preferencesLoadedRef = useRef(false);
   const isLoadingRef = useRef(false);
 
-  // Load Ollama models (uses saved endpoint, re-runs when endpoint changes after config load)
+  // Load Ollama models only if a legacy Ollama provider is still configured
   useEffect(() => {
+    if (modelConfig.provider !== 'ollama') {
+      return;
+    }
     const loadModels = async () => {
       try {
         const endpoint = modelConfig.ollamaEndpoint || null;
@@ -181,7 +191,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       }
     };
     loadModels();
-  }, [modelConfig.ollamaEndpoint]);
+  }, [modelConfig.provider, modelConfig.ollamaEndpoint]);
 
   // Load transcript configuration on mount
   useEffect(() => {
@@ -222,22 +232,20 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       try {
         const data = await configService.getModelConfig();
         if (data && data.provider) {
-          // If provider is custom-openai, fetch the additional config
-          if (data.provider === 'custom-openai') {
+          // If provider is a custom service (OpenAI or Anthropic protocol), fetch custom config
+          if (isCustomSummaryProvider(data.provider)) {
             try {
               const customConfig = await configService.getCustomOpenAIConfig();
               if (customConfig) {
-                // Merge custom config fields into modelConfig
-                console.log('[ConfigContext] Loading custom OpenAI config:', {
-                  endpoint: customConfig.endpoint,
-                  model: customConfig.model,
-                });
+                const protocol = resolveCustomProtocol(data.provider, customConfig.protocol);
+                const resolvedProvider = protocolToProvider(protocol);
                 const resolvedModel = customConfig.model || data.model || '';
                 setModelConfig(prev => ({
                   ...prev,
-                  provider: data.provider,
+                  provider: resolvedProvider,
                   model: resolvedModel || prev.model,
                   whisperModel: data.whisperModel || prev.whisperModel,
+                  customProtocol: protocol,
                   customOpenAIEndpoint: customConfig.endpoint,
                   customOpenAIModel: customConfig.model,
                   customOpenAIApiKey: customConfig.apiKey,
@@ -249,14 +257,14 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
                 // Seed per-provider model cache from DB
                 if (resolvedModel) {
                   const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
-                  map[data.provider] = resolvedModel;
+                  map[resolvedProvider] = resolvedModel;
                   localStorage.setItem('providerModelMap', JSON.stringify(map));
                 }
 
                 return; // Early return
               }
             } catch (err) {
-              console.error('[ConfigContext] Failed to fetch custom OpenAI config:', err);
+              console.error('[ConfigContext] Failed to fetch custom LLM config:', err);
             }
           }
 
@@ -321,7 +329,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         setModelConfig(event.payload);
 
         // Update provider-specific key when config changes
-        if (event.payload.apiKey && event.payload.provider !== 'custom-openai') {
+        if (event.payload.apiKey && !isCustomSummaryProvider(event.payload.provider)) {
           updateProviderApiKey(event.payload.provider, event.payload.apiKey);
         }
       });
@@ -365,6 +373,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     openai: ['gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo'],
     'builtin-ai': [],
     'custom-openai': [],
+    'custom-anthropic': [],
   };
 
   // Toggle confidence indicator with localStorage persistence

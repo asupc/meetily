@@ -166,13 +166,19 @@ export async function triggerBackgroundSummaryGeneration(
     throw new Error('尚未配置 AI 摘要模型，请前往「设置 → 摘要」配置。');
   }
 
-  const provider = rawConfig.provider;
+  let provider = rawConfig.provider;
   let modelName = rawConfig.model || '';
 
-  if (provider === 'custom-openai') {
-    const customConfig = await invoke<{ model?: string | null } | null>(
-      'api_get_custom_openai_config'
-    );
+  if (provider === 'custom-openai' || provider === 'custom-anthropic') {
+    const customConfig = await invoke<{
+      protocol?: string | null;
+      model?: string | null;
+    } | null>('api_get_custom_openai_config');
+    if (customConfig?.protocol === 'anthropic') {
+      provider = 'custom-anthropic';
+    } else if (customConfig?.protocol === 'openai') {
+      provider = 'custom-openai';
+    }
     if (customConfig?.model) {
       modelName = customConfig.model;
     }

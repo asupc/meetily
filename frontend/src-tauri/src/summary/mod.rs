@@ -9,21 +9,28 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Custom OpenAI-compatible endpoint configuration
-/// Stored as JSON in the database and used for connecting to any OpenAI-compatible API server
+fn default_custom_protocol() -> String {
+    "openai".to_string()
+}
+
+/// Custom LLM endpoint configuration (supports OpenAI and Anthropic protocols)
+/// Stored as JSON in the database and used for connecting to custom API servers
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomOpenAIConfig {
-    /// Base URL of the OpenAI-compatible API endpoint (e.g., "http://localhost:8000/v1")
+    /// API protocol: "openai" (default) or "anthropic"
+    #[serde(default = "default_custom_protocol")]
+    pub protocol: String,
+    /// Base URL of the API endpoint (e.g., "https://api.openai.com/v1" or "https://api.anthropic.com")
     pub endpoint: String,
     /// API key for authentication (optional if server doesn't require it)
     #[serde(rename = "apiKey")]
     pub api_key: Option<String>,
-    /// Model identifier to use (e.g., "gpt-4", "llama-3-70b", "mistral-7b")
+    /// Model identifier to use (e.g., "gpt-4o", "claude-sonnet-4-5-20250929", "deepseek-chat")
     pub model: String,
     /// Maximum tokens for completion (optional)
     #[serde(rename = "maxTokens")]
     pub max_tokens: Option<i32>,
-    /// Temperature parameter (0.0-2.0, optional)
+    /// Temperature parameter (optional)
     pub temperature: Option<f32>,
     /// Top-P sampling parameter (0.0-1.0, optional)
     #[serde(rename = "topP")]
@@ -63,10 +70,14 @@ pub use commands::{
 
 // Re-export template commands
 pub use template_commands::{
-    __cmd__api_get_template_details, __cmd__api_list_templates, __cmd__api_validate_template,
-    __tauri_command_name_api_get_template_details, __tauri_command_name_api_list_templates,
-    __tauri_command_name_api_validate_template,
-    api_get_template_details, api_list_templates, api_validate_template,
+    __cmd__api_delete_template, __cmd__api_duplicate_template, __cmd__api_get_template_details,
+    __cmd__api_list_templates, __cmd__api_reset_template, __cmd__api_save_template,
+    __cmd__api_validate_template, __tauri_command_name_api_delete_template,
+    __tauri_command_name_api_duplicate_template, __tauri_command_name_api_get_template_details,
+    __tauri_command_name_api_list_templates, __tauri_command_name_api_reset_template,
+    __tauri_command_name_api_save_template, __tauri_command_name_api_validate_template,
+    api_delete_template, api_duplicate_template, api_get_template_details, api_list_templates,
+    api_reset_template, api_save_template, api_validate_template,
 };
 
 // Re-export commonly used items

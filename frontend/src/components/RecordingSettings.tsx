@@ -24,6 +24,7 @@ import { cachedDeviceLabel } from '@/lib/audioDevices';
 import { toast } from 'sonner';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { formatSummaryProviderLabel } from '@/services/configService';
 import { recordingAnnouncementOptions } from '@/lib/recording-announcement';
 import {
   DEFAULT_TERMINOLOGY_PREFERENCES,
@@ -695,7 +696,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
                   </span>
                   {hasSummaryModelConfigured && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-background border border-border text-muted-foreground">
-                      模型：{modelConfig.provider}/{modelConfig.model}
+                      模型：{formatSummaryProviderLabel(modelConfig.provider)} / {modelConfig.model}
                     </span>
                   )}
                 </div>

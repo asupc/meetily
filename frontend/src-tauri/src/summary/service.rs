@@ -364,8 +364,8 @@ impl SummaryService {
             }
         };
 
-        // Validate and setup api_key, Flexible for Ollama, BuiltInAI, and CustomOpenAI
-        let api_key = if provider == LLMProvider::Ollama || provider == LLMProvider::BuiltInAI || provider == LLMProvider::CustomOpenAI {
+        // Validate and setup api_key, Flexible for Ollama, BuiltInAI, and Custom providers
+        let api_key = if provider == LLMProvider::Ollama || provider == LLMProvider::BuiltInAI || provider.is_custom() {
             // These providers don't require API keys from the standard database column
             String::new()
         } else {
@@ -398,16 +398,25 @@ impl SummaryService {
             None
         };
 
-        // Get CustomOpenAI config if provider is CustomOpenAI
-        let (custom_openai_endpoint, custom_openai_api_key, custom_openai_max_tokens, custom_openai_temperature, custom_openai_top_p) =
-            if provider == LLMProvider::CustomOpenAI {
+        // Get Custom service config if provider is CustomOpenAI or CustomAnthropic
+        let (effective_provider, custom_openai_endpoint, custom_openai_api_key, custom_openai_max_tokens, custom_openai_temperature, custom_openai_top_p) =
+            if provider.is_custom() {
                 match SettingsRepository::get_custom_openai_config(&pool).await {
                     Ok(Some(config)) => {
+                        let resolved_provider = if config.protocol.eq_ignore_ascii_case("anthropic")
+                            || provider == LLMProvider::CustomAnthropic
+                        {
+                            LLMProvider::CustomAnthropic
+                        } else {
+                            LLMProvider::CustomOpenAI
+                        };
                         info!(
-                            "✓ Using custom OpenAI endpoint_origin={}",
+                            "✓ Using custom {} endpoint_origin={}",
+                            if resolved_provider == LLMProvider::CustomAnthropic { "Anthropic" } else { "OpenAI" },
                             url_origin_for_log(&config.endpoint)
                         );
                         (
+                            resolved_provider,
                             Some(config.endpoint),
                             config.api_key,
                             config.max_tokens.map(|t| t as u32),
@@ -416,22 +425,23 @@ impl SummaryService {
                         )
                     }
                     Ok(None) => {
-                        let err_msg = "已选择自定义 OpenAI 服务商，但尚未保存相关配置";
+                        let err_msg = "尚未保存自定义模型服务配置，请先在「设置 → 摘要」中配置端点与模型";
                         Self::fail_and_cleanup(&pool, &meeting_id, started_at, err_msg).await;
                         return;
                     }
                     Err(e) => {
-                        let err_msg = format!("读取自定义 OpenAI 配置失败：{}", e);
+                        let err_msg = format!("读取自定义模型配置失败：{}", e);
                         Self::fail_and_cleanup(&pool, &meeting_id, started_at, &err_msg).await;
                         return;
                     }
                 }
             } else {
-                (None, None, None, None, None)
+                (provider.clone(), None, None, None, None, None)
             };
+        let provider = effective_provider;
 
-        // For CustomOpenAI, use its API key (if any) instead of the empty string
-        let final_api_key = if provider == LLMProvider::CustomOpenAI {
+        // For custom providers, use their API key (if any) instead of the empty string
+        let final_api_key = if provider.is_custom() {
             custom_openai_api_key.unwrap_or_default()
         } else {
             api_key
@@ -516,7 +526,13 @@ impl SummaryService {
             &template_id,
             &template_fingerprint,
             token_threshold,
-            &model_provider,
+            if provider == LLMProvider::CustomAnthropic {
+                "custom-anthropic"
+            } else if provider == LLMProvider::CustomOpenAI {
+                "custom-openai"
+            } else {
+                &model_provider
+            },
             &model_name,
             ollama_endpoint.as_deref(),
             custom_openai_endpoint.as_deref(),

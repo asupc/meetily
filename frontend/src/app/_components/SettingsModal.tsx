@@ -1,4 +1,5 @@
-import { ModelConfig } from "@/components/ModelSettingsModal";
+import { ModelConfig, ModelSettingsModal } from "@/components/ModelSettingsModal";
+import { invoke } from "@tauri-apps/api/core";
 import { PreferenceSettings } from "@/components/PreferenceSettings";
 import { DeviceSelection } from "@/components/DeviceSelection";
 import { cachedDeviceLabel } from "@/lib/audioDevices";
@@ -44,9 +45,6 @@ export function SettingsModals({
   const {
     modelConfig,
     setModelConfig,
-    models,
-    modelOptions,
-    error,
     selectedDevices,
     setSelectedDevices,
     selectedLanguage,
@@ -56,6 +54,25 @@ export function SettingsModals({
     showConfidenceIndicator,
     toggleConfidenceIndicator,
   } = useConfig();
+
+  const handleSaveModelConfig = async (config: ModelConfig) => {
+    try {
+      await invoke("api_save_model_config", {
+        provider: config.provider,
+        model: config.model,
+        whisperModel: config.whisperModel,
+        apiKey: config.apiKey ?? null,
+        ollamaEndpoint: config.ollamaEndpoint ?? null,
+      });
+      setModelConfig(config);
+      const { emit } = await import("@tauri-apps/api/event");
+      await emit("model-config-updated", config);
+      toast.success("摘要模型配置已保存");
+    } catch (err) {
+      console.error("Failed to save summary model config:", err);
+      toast.error("保存摘要模型配置失败");
+    }
+  };
 
   const { isRecording } = useRecordingState();
 
@@ -85,71 +102,13 @@ export function SettingsModals({
 
             {/* Divider */}
             <div className="border-t pt-8">
-              <h4 className="text-lg font-semibold text-foreground mb-4">AI 模型配置</h4>
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-1">
-                    摘要模型
-                  </label>
-                  <div className="flex space-x-2">
-                    <select
-                      className="px-3 py-2 text-sm bg-background border border-border rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                      value={modelConfig.provider}
-                      onChange={(e) => {
-                        const provider = e.target.value as ModelConfig['provider'];
-                        setModelConfig({
-                          ...modelConfig,
-                          provider,
-                          model: modelOptions[provider][0]
-                        });
-                      }}
-                    >
-                      <option value="builtin-ai">内置 AI</option>
-                      <option value="claude">Claude</option>
-                      <option value="groq">Groq</option>
-                      <option value="ollama">Ollama</option>
-                      <option value="openrouter">OpenRouter</option>
-                      <option value="openai">OpenAI</option>
-                    </select>
-
-                    <select
-                      className="flex-1 px-3 py-2 text-sm bg-background border border-border rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                      value={modelConfig.model}
-                      onChange={(e) => setModelConfig((prev: ModelConfig) => ({ ...prev, model: e.target.value }))}
-                    >
-                      {modelOptions[modelConfig.provider].map((model: string) => (
-                        <option key={model} value={model}>
-                          {model}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                {modelConfig.provider === 'ollama' && (
-                  <div>
-                    <h4 className="text-lg font-bold mb-4">可用的 Ollama 模型</h4>
-                    {error && (
-                      <div className="bg-red-100 dark:bg-red-950/60 border border-red-400 dark:border-red-700 text-red-700 dark:text-red-300 px-4 py-3 rounded mb-4">
-                        {error}
-                      </div>
-                    )}
-                    <div className="grid gap-4 max-h-[400px] overflow-y-auto pr-2">
-                      {models.map((model) => (
-                        <div
-                          key={model.id}
-                          className={`bg-background p-4 rounded-lg shadow cursor-pointer transition-colors ${modelConfig.model === model.name ? 'ring-2 ring-blue-500 bg-blue-50 dark:bg-blue-950/40' : 'hover:bg-muted'
-                            }`}
-                          onClick={() => setModelConfig((prev: ModelConfig) => ({ ...prev, model: model.name }))}
-                        >
-                          <h3 className="font-bold">{model.name}</h3>
-                          <p className="text-muted-foreground">大小：{model.size}</p>
-                          <p className="text-muted-foreground">更新：{model.modified}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <h4 className="text-lg font-semibold text-foreground mb-4">摘要模型配置</h4>
+              <ModelSettingsModal
+                modelConfig={modelConfig}
+                setModelConfig={setModelConfig}
+                onSave={handleSaveModelConfig}
+                skipInitialFetch={true}
+              />
             </div>
           </div>
 
