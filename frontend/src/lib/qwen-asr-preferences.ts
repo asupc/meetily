@@ -111,8 +111,28 @@ export function saveQwenAsrPreferences(prefs: Partial<QwenAsrPreferences>): void
       downloadSource: prefs.downloadSource ?? current.downloadSource,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    void syncQwenAsrPreferencesToStore(merged);
   } catch {
     // ignore storage quota errors
+  }
+}
+
+/**
+ * Mirror Qwen3-ASR endpoint and model ID into Tauri's `preferences.json` store
+ * so Rust live/post-recording transcription paths can resolve them without frontend props.
+ */
+export async function syncQwenAsrPreferencesToStore(
+  prefs?: Partial<QwenAsrPreferences>
+): Promise<void> {
+  try {
+    const effective = { ...loadQwenAsrPreferences(), ...prefs };
+    const { Store } = await import('@tauri-apps/plugin-store');
+    const store = await Store.load('preferences.json');
+    await store.set('qwen_asr_endpoint', effective.endpoint.trim() || DEFAULT_QWEN_ASR_ENDPOINT);
+    await store.set('qwen_asr_model', effective.modelId.trim() || DEFAULT_QWEN_ASR_MODEL);
+    await store.save();
+  } catch {
+    // Ignore when running outside Tauri
   }
 }
 

@@ -262,6 +262,8 @@ export async function loadTerminologyPreferences(): Promise<TerminologyPreferenc
   }
 }
 
+export const TERMINOLOGY_PREFS_UPDATED_EVENT = 'meetily:terminology-preferences-updated';
+
 export async function saveTerminologyPreferences(
   prefs: TerminologyPreferences
 ): Promise<void> {
@@ -269,6 +271,9 @@ export async function saveTerminologyPreferences(
     const store = await Store.load(STORE_FILE);
     await store.set(STORE_KEY, prefs);
     await store.save();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(TERMINOLOGY_PREFS_UPDATED_EVENT, { detail: prefs }));
+    }
   } catch (err) {
     console.error('Failed to save terminology preferences:', err);
   }

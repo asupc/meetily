@@ -47,10 +47,10 @@ export function TerminologySelector({
           <div className="space-y-0.5">
             <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
               <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              <span>转录后自动进行 LLM 术语校对</span>
+              <span>转录完成后自动校准（LLM 行业术语校对）</span>
             </div>
             <p className="text-xs text-muted-foreground">
-              手动转录完成后，自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写
+              实时转录、录音后自动转录或手动模型转录完成后，自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写
             </p>
           </div>
           <Switch

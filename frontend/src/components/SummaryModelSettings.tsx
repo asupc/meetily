@@ -6,7 +6,22 @@ import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
 import { DiarizationModelSettings } from '@/components/DiarizationModelSettings';
-import { Bot } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  DEFAULT_WORKFLOW_PREFERENCES,
+  WORKFLOW_PREFS_UPDATED_EVENT,
+  WorkflowPreferences,
+  loadWorkflowPreferences,
+  saveWorkflowPreferences,
+} from '@/lib/workflow-preferences';
+import { Bot, Sparkles } from 'lucide-react';
 
 interface SummaryModelSettingsProps {
   refetchTrigger?: number; // Change this to trigger refetch
@@ -20,6 +35,68 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
     apiKey: null,
     ollamaEndpoint: null
   });
+  const [workflowPrefs, setWorkflowPrefs] = useState<WorkflowPreferences>(
+    DEFAULT_WORKFLOW_PREFERENCES
+  );
+  const [savingWorkflow, setSavingWorkflow] = useState(false);
+  const [availableTemplates, setAvailableTemplates] = useState<
+    Array<{ id: string; name: string; description: string }>
+  >([]);
+
+  useEffect(() => {
+    void loadWorkflowPreferences().then(setWorkflowPrefs);
+    void invoke<Array<{ id: string; name: string; description: string }>>('api_list_templates')
+      .then(setAvailableTemplates)
+      .catch((err) => console.warn('Failed to load summary templates:', err));
+
+    const handleWorkflowSync = (event: Event) => {
+      const custom = event as CustomEvent<WorkflowPreferences>;
+      if (custom.detail) setWorkflowPrefs(custom.detail);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(WORKFLOW_PREFS_UPDATED_EVENT, handleWorkflowSync);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(WORKFLOW_PREFS_UPDATED_EVENT, handleWorkflowSync);
+      }
+    };
+  }, []);
+
+  const handleAutoSummaryToggle = async (enabled: boolean) => {
+    setSavingWorkflow(true);
+    try {
+      const next = await saveWorkflowPreferences({
+        autoGenerateSummaryAfterTranscription: enabled,
+      });
+      setWorkflowPrefs(next);
+      toast.success(enabled ? '已开启转录后自动生成摘要' : '已关闭转录后自动生成摘要');
+    } catch (error) {
+      console.error('Failed to save auto summary preference:', error);
+      toast.error('保存偏好失败');
+    } finally {
+      setSavingWorkflow(false);
+    }
+  };
+
+  const handleDefaultTemplateChange = async (templateId: string) => {
+    setSavingWorkflow(true);
+    try {
+      const next = await saveWorkflowPreferences({
+        defaultSummaryTemplateId: templateId,
+      });
+      setWorkflowPrefs(next);
+      const selected = availableTemplates.find((t) => t.id === templateId);
+      toast.success('默认摘要模板已保存', {
+        description: selected ? `默认模板：${selected.name}` : undefined,
+      });
+    } catch (error) {
+      console.error('Failed to save default summary template:', error);
+      toast.error('保存默认模板失败');
+    } finally {
+      setSavingWorkflow(false);
+    }
+  };
 
   // Reusable fetch function
   const fetchModelConfig = useCallback(async () => {
@@ -122,6 +199,79 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
 
   return (
     <div className="space-y-6">
+      {/* Auto Summary & Default Template Card */}
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+        <div className="flex items-start gap-3.5 mb-5">
+          <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
+            <Sparkles className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-base font-semibold text-foreground">摘要自动化与默认模板</h3>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              控制转录（及术语校准）完成后是否自动生成会议纪要，并指定默认摘要模板。
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-4 p-4 border border-border rounded-lg bg-muted/50">
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium text-foreground">
+                转录（+校准）完成后自动生成摘要
+              </div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                开启后，无论实时转录、录音后自动转录或手动转录，完成（及校准）后都会自动调用下方模型生成会议摘要
+              </div>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <span
+                className={`text-xs font-medium ${
+                  workflowPrefs.autoGenerateSummaryAfterTranscription
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-muted-foreground'
+                }`}
+              >
+                {workflowPrefs.autoGenerateSummaryAfterTranscription ? '已开启' : '已关闭'}
+              </span>
+              <Switch
+                checked={workflowPrefs.autoGenerateSummaryAfterTranscription}
+                onCheckedChange={(enabled) => void handleAutoSummaryToggle(enabled)}
+                disabled={savingWorkflow}
+              />
+            </div>
+          </div>
+
+          {availableTemplates.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-border rounded-lg bg-muted/50">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">默认摘要模板</div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  自动生成摘要与新打开会议详情时默认使用的结构化模板
+                </div>
+              </div>
+              <div className="sm:w-60 shrink-0">
+                <Select
+                  value={workflowPrefs.defaultSummaryTemplateId}
+                  onValueChange={(value) => void handleDefaultTemplateChange(value)}
+                  disabled={savingWorkflow}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="选择默认模板" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {availableTemplates.map((template) => (
+                      <SelectItem key={template.id} value={template.id}>
+                        {template.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
       <SummaryLanguageSettings />
 
       <DiarizationModelSettings />

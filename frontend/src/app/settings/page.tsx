@@ -116,7 +116,7 @@ export default function SettingsPage() {
             <PreferenceSettings />
           </TabsContent>
           <TabsContent value="recording" className="mt-0 focus-visible:outline-none">
-            <RecordingSettings />
+            <RecordingSettings onNavigateTab={setActiveTab} />
           </TabsContent>
           <TabsContent value="Transcriptionmodels" className="mt-0 focus-visible:outline-none">
             <TranscriptSettings

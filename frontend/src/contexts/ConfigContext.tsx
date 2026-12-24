@@ -525,3 +525,7 @@ export function useConfig() {
   }
   return context;
 }
+
+export function useOptionalConfig() {
+  return useContext(ConfigContext);
+}
