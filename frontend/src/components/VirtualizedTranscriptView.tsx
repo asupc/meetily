@@ -6,8 +6,7 @@ import { useAutoScroll } from "@/hooks/useAutoScroll";
 import { useTranscriptStreaming } from "@/hooks/useTranscriptStreaming";
 import { ConfidenceIndicator } from "./ConfidenceIndicator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { RecordingStatusBar } from "./RecordingStatusBar";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { TranscriptSegmentData } from "@/types";
 
 export interface VirtualizedTranscriptViewProps {
@@ -110,8 +109,10 @@ const TranscriptSegment = memo(function TranscriptSegment({
             id={`segment-${id}`}
             className={
                 isClickable
-                    ? "mb-2 rounded-xl px-3 py-2 -mx-1 border border-transparent cursor-pointer transition-all hover:bg-card hover:border-border hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    : "mb-2.5 rounded-xl bg-card border border-border px-3.5 py-2.5"
+                    ? "group mb-1 rounded-[2px] px-3 py-2 border-l-2 border-transparent cursor-pointer transition-colors hover:bg-muted/70 hover:border-l-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/50"
+                    : isStreaming
+                        ? "group mb-1 rounded-[2px] px-3 py-2 bg-primary/[0.05] border-l-2 border-primary transition-colors"
+                        : "group mb-1 rounded-[2px] px-3 py-2 border-l-2 border-transparent hover:bg-muted/45 hover:border-border transition-colors"
             }
             role={isClickable ? "button" : undefined}
             tabIndex={isClickable ? 0 : undefined}
@@ -119,10 +120,10 @@ const TranscriptSegment = memo(function TranscriptSegment({
             onClick={isClickable ? handleClick : undefined}
             onKeyDown={isClickable ? handleKeyDown : undefined}
         >
-            <div className="flex items-start gap-2">
+            <div className="flex items-start gap-3">
                 <Tooltip>
                     <TooltipTrigger asChild>
-                        <span className="text-[11px] font-mono text-blue-600/80 dark:text-blue-400/90 mt-1 flex-shrink-0 min-w-[52px] tabular-nums">
+                        <span className="text-[11px] font-mono font-medium text-signal-ink mt-0.5 flex-shrink-0 min-w-[54px] tabular-nums tracking-tight">
                             {formatRecordingTime(timestamp)}
                         </span>
                     </TooltipTrigger>
@@ -132,18 +133,18 @@ const TranscriptSegment = memo(function TranscriptSegment({
                         )}
                     </TooltipContent>
                 </Tooltip>
-                <div className="flex-1">
+                <div className="flex-1 border-l border-border/60 pl-3.5 min-w-0">
                     {showSpeaker && speaker && (
-                        <p className="mb-1 text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                        <p className="mb-1 font-mono text-[11px] font-medium text-signal-ink">
                             {speakerName || `说话人 ${speaker}`}
                         </p>
                     )}
                     {isStreaming ? (
-                        <div className="bg-muted/80 border border-border rounded-lg px-3 py-2">
-                            <p className="text-sm text-foreground leading-relaxed">{displayText}</p>
+                        <div>
+                            <p className="text-sm text-foreground leading-[1.75]">{displayText}</p>
                         </div>
                     ) : (
-                        <p className="text-sm text-foreground leading-relaxed">{displayText}</p>
+                        <p className="text-sm text-foreground leading-[1.75]">{displayText}</p>
                     )}
                 </div>
             </div>
@@ -267,38 +268,32 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     const useVirtualization = segments.length >= VIRTUALIZATION_THRESHOLD;
 
     return (
-        <div ref={scrollRef} className="flex flex-col h-full overflow-y-auto px-4 py-2">
-            {/* Recording Status Bar - Sticky at top, always visible when recording */}
-            <AnimatePresence>
-                {isRecording && (
-                    <div className="sticky top-0 z-10 bg-background pb-2">
-                        <RecordingStatusBar isPaused={isPaused} />
-                    </div>
-                )}
-            </AnimatePresence>
-
-            {/* Content - add padding when recording to prevent overlap */}
-            <div className={isRecording ? 'pt-2' : ''}>
+        <div ref={scrollRef} className="flex flex-col h-full overflow-y-auto custom-scrollbar px-3 py-2">
+            {/* Content */}
+            <div className={isRecording ? 'pt-1' : ''}>
             {segments.length === 0 ? (
-                // Empty state
+                // Empty state — 仪器待机铭牌
                 <motion.div
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    className="text-center text-muted-foreground mt-8"
+                    className="mx-auto mt-10 max-w-md text-center"
                 >
                     {isRecording ? (
                         <>
-                            <div className="flex items-center justify-center mb-3">
-                                <div className={`w-3 h-3 rounded-full ${isPaused ? 'bg-orange-500' : 'bg-blue-500 animate-pulse'}`}></div>
+                            <div className="flex items-center justify-center mb-4">
+                                <div className={`hw-led !w-3 !h-3 ${isPaused ? 'bg-amber-500' : 'bg-primary animate-led-blink'}`} />
                             </div>
-                            <p className="text-sm text-muted-foreground">
+                            <p className="font-mono text-xs tracking-[0.18em] text-muted-foreground mb-2">
+                                {isPaused ? 'HOLD' : 'LISTENING'}
+                            </p>
+                            <p className="text-base font-semibold text-foreground">
                                 {isPaused
                                     ? '录音已暂停'
                                     : liveTranscription
                                         ? '正在聆听语音…'
                                         : '正在录音（纯录音模式）'}
                             </p>
-                            <p className="text-xs mt-1 text-muted-foreground">
+                            <p className="text-xs mt-2 text-muted-foreground">
                                 {isPaused
                                     ? '点击继续以恢复录音'
                                     : liveTranscription
@@ -307,10 +302,25 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                             </p>
                         </>
                     ) : (
-                        <>
-                            <p className="text-lg font-semibold">欢迎使用 Meetily！</p>
-                            <p className="text-xs mt-1">开始录音即可看到实时转录</p>
-                        </>
+                        <div className="rounded-[4px] border border-border bg-card/70 px-6 py-8 shadow-[var(--panel-shadow)]">
+                            {/* 磁带尺刻度装饰 */}
+                            <div
+                                className="h-3 w-full mb-6 opacity-45"
+                                aria-hidden="true"
+                                style={{
+                                    backgroundImage:
+                                        'repeating-linear-gradient(to right, hsl(var(--foreground)) 0, hsl(var(--foreground)) 1px, transparent 1px, transparent 8px)',
+                                    maskImage: 'linear-gradient(to bottom, black 40%, transparent 40%), linear-gradient(to bottom, black 100%, transparent 100%)',
+                                }}
+                            />
+                            <div className="hw-label mb-3">Standby · 磁带就绪</div>
+                            <p className="font-display text-xl font-bold tracking-tight text-foreground">欢迎使用 Meetily！</p>
+                            <p className="text-xs mt-2 text-muted-foreground">开始录音即可看到实时转录</p>
+                            <div className="mt-5 inline-flex items-center gap-2 rounded-[2px] bg-muted px-2.5 py-1 font-mono text-[10px] tracking-wider text-muted-foreground">
+                                <span className="hw-led !w-1.5 !h-1.5 bg-emerald-500" />
+                                PRESS REC TO START
+                            </div>
+                        </div>
                     )}
                 </motion.div>
             ) : useVirtualization ? (
@@ -360,7 +370,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         <div ref={loadMoreTriggerRef} className="flex justify-center items-center py-4 mt-2">
                             {isLoadingMore ? (
                                 <div className="flex items-center gap-2 text-muted-foreground">
-                                    <div className="w-4 h-4 border-2 border-border border-t-gray-600 rounded-full animate-spin" />
+                                    <div className="w-4 h-4 border-2 border-border border-t-primary rounded-full animate-spin" />
                                     <span className="text-sm">加载更多…</span>
                                 </div>
                             ) : hasMore && totalCount > 0 ? (
@@ -379,7 +389,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                             exit={{ opacity: 0 }}
                             className="flex items-center gap-2 mt-4 text-muted-foreground"
                         >
-                            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                            <div className="hw-led !w-1.5 !h-1.5 bg-primary animate-led-blink"></div>
                             <span className="text-sm">聆听中…</span>
                         </motion.div>
                     )}
@@ -418,7 +428,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         <div ref={loadMoreTriggerRef} className="flex justify-center items-center py-4 mt-2">
                             {isLoadingMore ? (
                                 <div className="flex items-center gap-2 text-muted-foreground">
-                                    <div className="w-4 h-4 border-2 border-border border-t-gray-600 rounded-full animate-spin" />
+                                    <div className="w-4 h-4 border-2 border-border border-t-primary rounded-full animate-spin" />
                                     <span className="text-sm">加载更多…</span>
                                 </div>
                             ) : hasMore && totalCount > 0 ? (
@@ -437,7 +447,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                             exit={{ opacity: 0 }}
                             className="flex items-center gap-2 mt-4 text-muted-foreground"
                         >
-                            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                            <div className="hw-led !w-1.5 !h-1.5 bg-primary animate-led-blink"></div>
                             <span className="text-sm">聆听中…</span>
                         </motion.div>
                     )}

@@ -133,7 +133,8 @@ Quarterly product review session with stakeholders.
   }
 
   return (
-    <div className="p-8 max-w-4xl mx-auto">
+    <div className="h-full overflow-y-auto custom-scrollbar">
+    <div className="px-6 py-6 max-w-4xl mx-auto">
       <div className="mb-8">
         <h1 className="text-3xl font-bold mb-4">{note.title}</h1>
         
@@ -162,7 +163,7 @@ Quarterly product review session with stakeholders.
 
         <div className="flex gap-2 mt-4">
           {note.tags.map((tag) => (
-            <div key={tag} className="flex items-center gap-1 bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 px-2 py-1 rounded-full text-sm">
+            <div key={tag} className="flex items-center gap-1 bg-primary/10 dark:bg-primary/20 text-signal-ink px-2 py-1 rounded-[2px] text-xs font-medium border border-primary/25">
               <Tag className="w-3 h-3" />
               {tag}
             </div>
@@ -170,7 +171,7 @@ Quarterly product review session with stakeholders.
         </div>
       </div>
 
-      <div className="prose prose-blue max-w-none dark:prose-invert">
+      <div className="prose max-w-none dark:prose-invert">
         <div dangerouslySetInnerHTML={{ __html: note.content.split('\n').map(line => {
           if (line.startsWith('# ')) {
             return `<h1>${line.slice(2)}</h1>`;
@@ -182,6 +183,7 @@ Quarterly product review session with stakeholders.
           return line;
         }).join('\n') }} />
       </div>
+        </div>
     </div>
   );
 };

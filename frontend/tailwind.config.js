@@ -9,7 +9,7 @@ module.exports = {
   theme: {
   	extend: {
   		fontFamily: {
-  			// Source Sans 3 不含 CJK 字形，中文回退到系统字体，避免静态导出时额外打包字体。
+  			// 正文无衬线不含 CJK 字形，中文回退到系统字体。
   			sans: [
   				'var(--font-source-sans-3)',
   				'"PingFang SC"',
@@ -17,11 +17,33 @@ module.exports = {
   				'"Noto Sans CJK SC"',
   				'"Source Han Sans SC"',
   				'sans-serif'
+  			],
+  			display: [
+  				'var(--font-space-grotesk)',
+  				'var(--font-source-sans-3)',
+  				'"PingFang SC"',
+  				'"Microsoft YaHei"',
+  				'sans-serif'
+  			],
+  			mono: [
+  				'var(--font-plex-mono)',
+  				'ui-monospace',
+  				'SFMono-Regular',
+  				'Menlo',
+  				'monospace'
   			]
   		},
   		colors: {
   			background: 'hsl(var(--background))',
   			foreground: 'hsl(var(--foreground))',
+  			sidebar: {
+  				DEFAULT: 'hsl(var(--sidebar))',
+  				foreground: 'hsl(var(--foreground))',
+  			},
+  			lcd: {
+  				DEFAULT: 'var(--lcd-bg)',
+  				ink: 'var(--lcd-ink)',
+  			},
   			border: 'hsl(var(--border))',
   			input: 'hsl(var(--input))',
   			ring: 'hsl(var(--ring))',
@@ -29,11 +51,15 @@ module.exports = {
   				DEFAULT: 'hsl(var(--primary))',
   				foreground: 'hsl(var(--primary-foreground))'
   			},
+  			signal: {
+  				DEFAULT: 'hsl(var(--primary))',
+  				ink: 'hsl(var(--signal-ink))'
+  			},
   			secondary: {
   				DEFAULT: 'hsl(var(--secondary))',
   				foreground: 'hsl(var(--secondary-foreground))'
   			},
-  			tertiary: '#64748b',
+  			tertiary: '#5B5C60',
   			card: {
   				DEFAULT: 'hsl(var(--card))',
   				foreground: 'hsl(var(--card-foreground))'
@@ -64,8 +90,8 @@ module.exports = {
   		},
   		borderRadius: {
   			lg: 'var(--radius)',
-  			md: 'calc(var(--radius) - 2px)',
-  			sm: 'calc(var(--radius) - 4px)'
+  			md: 'calc(var(--radius) - 1px)',
+  			sm: 'calc(var(--radius) - 2px)'
   		},
   		keyframes: {
   			'accordion-down': {

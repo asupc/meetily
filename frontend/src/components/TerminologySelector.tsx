@@ -54,7 +54,7 @@ export function TerminologySelector({
         <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
           <div className="space-y-0.5">
             <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <Sparkles className="h-3.5 w-3.5 text-signal-ink" />
               <span>转录完成后自动校准（LLM 行业术语校对）</span>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -84,7 +84,7 @@ export function TerminologySelector({
             <button
               type="button"
               onClick={() => openPreview()}
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-signal-ink hover:underline cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5" />
               <span>预览全部词表</span>
@@ -104,7 +104,7 @@ export function TerminologySelector({
                   key={preset.id}
                   className={`inline-flex items-center rounded-md border text-xs font-medium transition-colors overflow-hidden ${
                     selected
-                      ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                      ? 'border-primary bg-primary/15 text-signal-ink'
                       : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
                   } ${disabled ? 'opacity-60' : ''}`}
                 >
@@ -125,7 +125,7 @@ export function TerminologySelector({
                     onClick={() => openPreview(preset.id)}
                     className={`inline-flex items-center justify-center px-1.5 py-1 border-l transition-colors cursor-pointer ${
                       selected
-                        ? 'border-blue-500/30 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300'
+                        ? 'border-primary/30 hover:bg-primary/20 text-signal-ink'
                         : 'border-border/70 hover:bg-muted text-muted-foreground hover:text-foreground'
                     }`}
                     title={`预览「${preset.name}」的 ${preset.terms.length} 个术语`}
@@ -142,7 +142,7 @@ export function TerminologySelector({
                 key={preset.id}
                 className={`rounded-lg border p-3 transition-colors flex flex-col justify-between gap-2 ${
                   selected
-                    ? 'border-blue-500 bg-blue-500/10'
+                    ? 'border-primary bg-primary/10'
                     : 'border-border bg-background hover:border-foreground/25'
                 } ${disabled ? 'opacity-60' : ''}`}
               >
@@ -159,7 +159,7 @@ export function TerminologySelector({
                     <span
                       className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${
                         selected
-                          ? 'border-blue-500 bg-blue-600 text-white'
+                          ? 'border-primary bg-primary text-primary-foreground'
                           : 'border-muted-foreground/40'
                       }`}
                     >
@@ -178,7 +178,7 @@ export function TerminologySelector({
                   <button
                     type="button"
                     onClick={() => openPreview(preset.id)}
-                    className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-signal-ink hover:bg-primary/10 transition-colors cursor-pointer"
                     title={`预览「${preset.name}」的全部 ${preset.terms.length} 个术语`}
                     aria-label={`预览 ${preset.name} 术语词表`}
                   >

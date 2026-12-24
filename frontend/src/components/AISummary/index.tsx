@@ -617,14 +617,14 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   );
 
   const renderLoadingState = () => (
-    <div className="w-full p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg">
+    <div className="w-full p-4 bg-primary/[0.06] dark:bg-primary/20 border border-primary/30 rounded-lg">
       <div className="flex items-center space-x-3">
-        <div className="animate-spin rounded-full h-5 w-5 border-2 border-blue-500 border-t-transparent"></div>
+        <div className="animate-spin rounded-full h-5 w-5 border-2 border-primary border-t-transparent"></div>
         <div>
-          <h3 className="text-blue-700 dark:text-blue-300 font-medium">
+          <h3 className="text-signal-ink font-medium">
             {status === 'processing' ? '处理转录中' : '正在生成摘要'}
           </h3>
-          <p className="text-blue-600 dark:text-blue-400 text-sm">
+          <p className="text-signal-ink text-sm">
             {status === 'processing' 
               ? '正在分析转录内容…' 
                 : '正在生成详细的会议摘要…'}
@@ -700,7 +700,7 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
       {/* <div className="flex items-center justify-between mb-4">
         <div className="flex items-center space-x-2">
           <span className="text-2xl">✨</span>
-          <h2 className="text-2xl font-semibold bg-gradient-to-r from-purple-600 to-blue-500 bg-clip-text text-transparent">
+          <h2 className="text-2xl font-semibold text-foreground">
             AI Enhanced Summary
           </h2>
         </div>

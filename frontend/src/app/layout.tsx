@@ -1,7 +1,7 @@
 'use client'
 
 import './globals.css'
-import { Source_Sans_3 } from 'next/font/google'
+import { Source_Sans_3, Space_Grotesk, IBM_Plex_Mono } from 'next/font/google'
 import Sidebar from '@/components/Sidebar'
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
 import MainContent from '@/components/MainContent'
@@ -31,6 +31,21 @@ const sourceSans3 = Source_Sans_3({
   weight: ['400', '500', '600', '700'],
   variable: '--font-source-sans-3',
 })
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-space-grotesk',
+})
+
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-plex-mono',
+})
+
+// 首屏绘制前同步 dark 类，避免手动选择的主题闪屏
+const themeInitScript = `(function(){try{var p=localStorage.getItem('meetily.themePreference.v1');var d=p==='dark'||((!p||p==='system')&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`
 
 // Module-level component — stable reference across RootLayout re-renders.
 // Defined here (not inside RootLayout) so React never sees a new function type
@@ -228,8 +243,11 @@ export default function RootLayout({
   }
 
   return (
-    <html lang="zh-CN">
-      <body className={`${sourceSans3.variable} font-sans antialiased`}>
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className={`${sourceSans3.variable} ${spaceGrotesk.variable} ${ibmPlexMono.variable} font-sans antialiased`}>
         <RecordingStateProvider>
           <TranscriptProvider>
             <ConfigProvider>
@@ -246,7 +264,7 @@ export default function RootLayout({
                           {showOnboarding ? (
                             <OnboardingFlow onComplete={handleOnboardingComplete} />
                           ) : (
-                            <div className="flex">
+                            <div className="flex h-screen w-screen overflow-hidden bg-background">
                               <Sidebar />
                               <MainContent>{children}</MainContent>
                             </div>
@@ -269,7 +287,20 @@ export default function RootLayout({
           </TranscriptProvider>
         </RecordingStateProvider>
 
-        <Toaster position="bottom-center" richColors closeButton theme={theme} />
+        <Toaster
+          position="bottom-right"
+          closeButton
+          theme={theme}
+          toastOptions={{
+            style: {
+              background: 'hsl(var(--popover))',
+              color: 'hsl(var(--popover-foreground))',
+              border: '1px solid hsl(var(--border))',
+              borderRadius: '4px',
+              boxShadow: 'var(--panel-shadow)',
+            },
+          }}
+        />
       </body>
     </html>
   )

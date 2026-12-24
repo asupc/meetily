@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { FileText, Sparkles } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 const STORAGE_KEY = 'meetily.meetingDetails.transcriptPaneRatio';
-const DEFAULT_RATIO = 0.3;
-const MIN_RATIO = 0.3;
-const MAX_RATIO = 0.5;
+const DEFAULT_RATIO = 0.38;
+const MIN_RATIO = 0.25;
+const MAX_RATIO = 0.6;
 
 const TABS = [
   { value: 'transcript' as const, label: '转录', icon: FileText },
@@ -121,17 +121,17 @@ export function MeetingDetailsSplitView({
       onValueChange={(value) => onTabChange(value as MeetingDetailsTab)}
       className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
     >
-      <div className="shrink-0 bg-background px-2 md:hidden">
-        <TabsList className="relative h-auto w-full justify-center rounded-none border-b border-border bg-transparent p-0">
+      <div className="shrink-0 px-3 pt-2.5 md:hidden">
+        <TabsList className="w-full justify-center">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             return (
               <TabsTrigger
                 key={tab.value}
                 value={tab.value}
-                className="relative z-10 flex items-center gap-2 rounded-none border-0 bg-transparent px-6 py-4 text-muted-foreground data-[state=active]:bg-transparent data-[state=active]:text-blue-600 data-[state=active]:shadow-none hover:text-foreground"
+                className="flex flex-1 items-center justify-center gap-2"
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-3.5 w-3.5" />
                 {tab.label}
               </TabsTrigger>
             );
@@ -140,7 +140,7 @@ export function MeetingDetailsSplitView({
       </div>
       <div
         ref={containerRef}
-        className="flex flex-1 min-h-0 min-w-0 flex-col md:flex-row"
+        className="flex flex-1 min-h-0 min-w-0 flex-col md:flex-row md:gap-2.5 p-0 md:p-3 md:pt-2.5"
         style={{ '--transcript-pane-width': `${ratio * 100}%` } as CSSProperties}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -151,7 +151,7 @@ export function MeetingDetailsSplitView({
           forceMount
           className={
             effectiveShowTranscript
-              ? `mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden ${
+              ? `hw-panel mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden rounded-none border-0 md:rounded-[4px] md:border ${
                   bothVisible
                     ? 'md:w-[var(--transcript-pane-width)] md:flex-none md:data-[state=inactive]:flex'
                     : 'md:w-full md:flex-1 md:data-[state=inactive]:flex'
@@ -172,11 +172,15 @@ export function MeetingDetailsSplitView({
             aria-valuetext={`Transcript panel ${Math.round(ratio * 100)} percent`}
             aria-label="调整转录与摘要面板大小"
             tabIndex={0}
-            className="group relative z-10 hidden w-2 flex-shrink-0 cursor-col-resize items-center justify-center bg-background border-l border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset md:flex"
+            className="group relative z-10 hidden w-2.5 -mx-2.5 flex-shrink-0 cursor-col-resize items-center justify-center bg-transparent focus-visible:outline-none md:flex"
             onPointerDown={onPointerDown}
             onKeyDown={onSeparatorKeyDown}
           >
-            <div className="h-9 w-0.5 rounded-full bg-muted-foreground/35 transition-all duration-150 ease-out group-hover:h-14 group-hover:w-1 group-hover:bg-blue-500 group-active:h-14 group-active:w-1 group-active:bg-blue-600" />
+            <div className="flex h-10 w-[7px] flex-col items-center justify-center gap-[3px] rounded-[2px] border border-border bg-card transition-colors group-hover:border-primary group-focus-visible:border-primary">
+              <span className="h-[1px] w-3 bg-muted-foreground/50 group-hover:bg-primary" />
+              <span className="h-[1px] w-3 bg-muted-foreground/50 group-hover:bg-primary" />
+              <span className="h-[1px] w-3 bg-muted-foreground/50 group-hover:bg-primary" />
+            </div>
           </div>
         )}
         <TabsContent
@@ -184,7 +188,7 @@ export function MeetingDetailsSplitView({
           forceMount
           className={
             effectiveShowSummary
-              ? 'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:data-[state=inactive]:flex'
+              ? 'hw-panel mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden rounded-none border-0 md:rounded-[4px] md:border'
               : 'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:hidden'
           }
           {...summaryPanelProps}

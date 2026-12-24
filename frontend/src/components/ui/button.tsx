@@ -5,29 +5,34 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-[3px] text-sm font-medium transition-[transform,box-shadow,background-color,border-color,color] duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow hover:bg-primary/90",
+          "border border-primary bg-primary font-semibold text-primary-foreground shadow-[0_2px_0_var(--key-primary-edge)] hover:bg-primary/90 active:translate-y-[2px] active:shadow-none",
         destructive:
-          "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
+          "border border-destructive bg-destructive font-semibold text-destructive-foreground shadow-[0_2px_0_rgba(0,0,0,0.35)] hover:bg-destructive/90 active:translate-y-[2px] active:shadow-none",
         outline:
-          "border border-input bg-card dark:bg-secondary/70 text-foreground shadow-sm hover:bg-accent hover:text-accent-foreground hover:border-foreground/30",
+          "hw-key",
         secondary:
-          "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
+          "border border-border bg-secondary text-secondary-foreground shadow-[0_2px_0_var(--key-edge)] hover:bg-accent active:translate-y-[2px] active:shadow-none",
+        ghost:
+          "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
-        green: "bg-green-600 text-white hover:bg-green-600",
-        blue: "bg-blue-500 text-white hover:bg-blue-600",
-        red: "bg-red-500 text-white hover:bg-red-600",
-        gray: "border bg-muted border-input shadow-sm hover:bg-accent hover:text-accent-foreground",
+        green:
+          "border border-emerald-700 bg-emerald-600 font-semibold text-white shadow-[0_2px_0_#064e3b] hover:bg-emerald-500 active:translate-y-[2px] active:shadow-none",
+        blue:
+          "border border-primary bg-primary font-semibold text-primary-foreground shadow-[0_2px_0_var(--key-primary-edge)] hover:bg-primary/90 active:translate-y-[2px] active:shadow-none",
+        red:
+          "border border-destructive bg-destructive font-semibold text-destructive-foreground shadow-[0_2px_0_rgba(0,0,0,0.35)] hover:bg-destructive/90 active:translate-y-[2px] active:shadow-none",
+        gray:
+          "hw-key",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        sm: "h-8 rounded-md px-3 text-xs",
-        lg: "h-10 rounded-md px-8",
+        default: "h-9 px-4 py-2 text-[13px]",
+        sm: "h-8 px-3 text-xs",
+        lg: "h-11 px-7 text-sm",
         icon: "h-9 w-9",
       },
     },

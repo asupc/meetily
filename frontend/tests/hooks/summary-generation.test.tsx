@@ -258,4 +258,50 @@ describe('summary state restored when returning to a meeting', () => {
     expect(state.summaryStatus).toBe('completed');
     expect(text()).toContain('Finished summary');
   });
+
+  test('long-running generation is not aborted by poll count before the elapsed-time limit', async () => {
+    const realDateNow = Date.now;
+    let fakeNow = 1_700_000_000_000;
+    Date.now = () => fakeNow;
+    try {
+      let polls = 0;
+      getSummary = async () => {
+        polls += 1;
+        return polls >= 205
+          ? response({ status: 'completed', data: { markdown: 'Slow finished summary' } })
+          : response();
+      };
+      await show(response());
+      for (let i = 0; i < 205; i++) {
+        fakeNow += 1_000;
+        await tick();
+      }
+      expect(state.summaryStatus).toBe('completed');
+      expect(text()).toContain('Slow finished summary');
+      expect(invoke.mock.calls.filter(([command]) => command === 'api_cancel_summary')).toEqual([]);
+    } finally {
+      Date.now = realDateNow;
+    }
+  });
+
+  test('stalled generation times out after 30 minutes and cancels backend task', async () => {
+    const realDateNow = Date.now;
+    let fakeNow = 1_700_000_000_000;
+    Date.now = () => fakeNow;
+    try {
+      getSummary = async () => response();
+      await show(response());
+      fakeNow += 31 * 60 * 1000;
+      await tick();
+      expect(invoke.mock.calls).toContainEqual([
+        'api_cancel_summary',
+        { meetingId: 'meeting-a', processId: 'attempt-a' },
+      ]);
+      expect(state.summaryStatus).toBe('error');
+      expect(state.summaryError).toContain('30 分钟');
+      expect(timers.size).toBe(0);
+    } finally {
+      Date.now = realDateNow;
+    }
+  });
 });

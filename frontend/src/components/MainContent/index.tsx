@@ -1,22 +1,17 @@
 'use client';
 
 import React from 'react';
-import { useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { TopRackBar } from './TopRackBar';
 
 interface MainContentProps {
   children: React.ReactNode;
 }
 
 const MainContent: React.FC<MainContentProps> = ({ children }) => {
-  const { isCollapsed } = useSidebar();
-
   return (
-    <main
-      className={`flex-1 min-w-0 overflow-hidden bg-background transition-all duration-300 ${
-        isCollapsed ? 'ml-16' : 'ml-64'
-      }`}
-    >
-      <div className="min-w-0 w-full max-w-full overflow-hidden">
+    <main className="flex-1 min-w-0 h-screen flex flex-col overflow-hidden bg-background">
+      <TopRackBar />
+      <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
         {children}
       </div>
     </main>

@@ -9,38 +9,37 @@ interface RecordingStatusBarProps {
 }
 
 export const RecordingStatusBar: React.FC<RecordingStatusBarProps> = ({ isPaused = false }) => {
-  // Get recording duration from backend-synced context (in seconds)
-  // Backend polls every 500ms, providing smooth updates
-  const { activeDuration, isRecording } = useRecordingState();
+  const { activeDuration } = useRecordingState();
 
-  // Display state synced from backend
   const [displaySeconds, setDisplaySeconds] = useState(0);
 
-  // Sync with backend duration when it changes (handles refresh/navigation)
   useEffect(() => {
     if (activeDuration !== null) {
-      // Round to nearest second to avoid decimal issues
       setDisplaySeconds(Math.floor(activeDuration));
     }
   }, [activeDuration]);
 
   const formatDuration = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60);
+    const h = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
     const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return `${h.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: -10 }}
+      initial={{ opacity: 0, y: -8 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.2 }}
-      className="flex items-center gap-2 px-3 py-2 bg-muted rounded-lg mb-2"
+      exit={{ opacity: 0, y: -8 }}
+      transition={{ duration: 0.18 }}
+      className="flex items-center justify-between gap-3 px-3 py-1.5 bg-muted/70 border border-border rounded-[3px]"
     >
-      <div className={`w-2 h-2 rounded-full ${isPaused ? 'bg-orange-500' : 'bg-red-500 animate-pulse'}`} />
-      <span className={`text-sm ${isPaused ? 'text-orange-700 dark:text-orange-300' : 'text-foreground'}`}>
-        {isPaused ? 'Paused' : 'Recording'} • {formatDuration(displaySeconds)}
+      <div className="flex items-center gap-2">
+        <span className={`hw-led ${isPaused ? 'bg-amber-500' : 'bg-primary animate-led-blink'}`} />
+        <span className="hw-label text-foreground/80">{isPaused ? 'HOLD · 已暂停' : 'RUN · 走带中'}</span>
+      </div>
+      <span className="font-mono text-xs tabular-nums font-semibold text-signal-ink">
+        {formatDuration(displaySeconds)}
       </span>
     </motion.div>
   );

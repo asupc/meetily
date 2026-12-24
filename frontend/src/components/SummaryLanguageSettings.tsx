@@ -16,9 +16,9 @@ export function SummaryLanguageSettings() {
   };
 
   return (
-    <div className="bg-card rounded-xl border border-border p-6 shadow-sm relative">
+    <div className="hw-panel p-5 relative">
       <div className="flex items-start gap-3.5 mb-4">
-        <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+        <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
           <Globe className="w-4 h-4" />
         </div>
         <div>
@@ -37,7 +37,7 @@ export function SummaryLanguageSettings() {
               key={code}
               className={`inline-flex items-center rounded-full border text-sm overflow-hidden transition-colors ${
                 isPinned
-                  ? 'bg-blue-500/15 border-blue-500/40 text-blue-700 dark:text-blue-300'
+                  ? 'bg-primary/15 border-primary/30 text-signal-ink'
                   : 'bg-secondary border-border text-foreground hover:border-foreground/30'
               }`}
             >
@@ -48,12 +48,12 @@ export function SummaryLanguageSettings() {
                 title={isPinned ? '点击取消默认语言' : '点击设为默认语言'}
                 onClick={() => togglePin(code)}
                 className={`flex items-center gap-1.5 pl-3 pr-2 py-1.5 hover:bg-accent/50 transition-colors ${
-                  isPinned ? 'text-blue-700 dark:text-blue-300 font-medium' : 'text-foreground'
+                  isPinned ? 'text-signal-ink font-medium' : 'text-foreground'
                 }`}
               >
                 <Pin
                   size={13}
-                  className={isPinned ? 'text-blue-600 dark:text-blue-400' : 'text-muted-foreground'}
+                  className={isPinned ? 'text-signal-ink' : 'text-muted-foreground'}
                   fill={isPinned ? 'currentColor' : 'none'}
                 />
                 {labelForCode(code)}
@@ -64,7 +64,7 @@ export function SummaryLanguageSettings() {
                 onClick={() => removeRecent(code)}
                 className={`pr-2.5 pl-1 py-1.5 leading-none transition-colors ${
                   isPinned
-                    ? 'text-blue-500 hover:text-blue-700 dark:hover:text-blue-200'
+                    ? 'text-signal-ink hover:text-signal-ink dark:hover:text-signal-ink'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -79,7 +79,7 @@ export function SummaryLanguageSettings() {
             <button
               type="button"
               disabled={recents.length >= 5}
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-input bg-muted/50 px-3.5 py-1.5 text-sm text-muted-foreground hover:border-blue-500/50 hover:text-foreground hover:bg-accent/60 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-input bg-muted/50 px-3.5 py-1.5 text-sm text-muted-foreground hover:border-primary/30 hover:text-foreground hover:bg-accent/60 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             >
               ＋ 添加语言
             </button>

@@ -62,10 +62,10 @@ export function DiarizationModelSettings() {
   const sizeMb = status ? Math.round(status.total_bytes / (1024 * 1024)) : 0;
 
   return (
-    <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+    <div className="hw-panel p-5">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
             <Users className="w-4 h-4" />
           </div>
           <div>

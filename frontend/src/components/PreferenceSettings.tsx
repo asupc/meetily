@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react"
 import { Switch } from "./ui/switch"
 import { Button } from "./ui/button"
-import { Bell, FolderOpen, HardDrive, Info, Monitor, Moon, Palette, Sun } from "lucide-react"
-import { useThemePreference, type ThemePreference } from "@/hooks/useSystemTheme"
+import { Bell, FolderOpen, HardDrive, Info, Palette } from "lucide-react"
+import { ThemeSwitcher } from "@/components/ThemeSwitcher"
 import { invoke } from "@tauri-apps/api/core"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
 
@@ -17,7 +17,6 @@ export function PreferenceSettings() {
     updateNotificationSettings
   } = useConfig();
 
-  const { preference: themePreference, setPreference: setThemePreference } = useThemePreference();
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [previousNotificationsEnabled, setPreviousNotificationsEnabled] = useState<boolean | null>(null);
@@ -111,56 +110,32 @@ export function PreferenceSettings() {
   // Ensure we have a boolean value for the Switch component
   const notificationsEnabledValue = notificationsEnabled ?? false;
 
-  const themeOptions: Array<{ value: ThemePreference; label: string; icon: typeof Sun }> = [
-    { value: 'system', label: '跟随系统', icon: Monitor },
-    { value: 'light', label: '浅色', icon: Sun },
-    { value: 'dark', label: '深色', icon: Moon },
-  ];
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Appearance Theme Section */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="hw-panel p-5">
+        <div className="space-y-4">
           <div className="flex items-start gap-3.5">
-            <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+            <div className="w-9 h-9 rounded-[3px] bg-primary/12 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
               <Palette className="w-4 h-4" />
             </div>
             <div>
+              <div className="hw-label mb-1">Appearance · Chassis</div>
               <h3 className="text-base font-semibold text-foreground">界面外观主题</h3>
-              <p className="text-sm text-muted-foreground mt-0.5">
-                选择柔和纸面浅色、深邃石墨暗色，或自动跟随系统深浅色
+              <p className="text-xs text-muted-foreground mt-1">
+                阳极铝浅色机身、石墨机架深色面板，或自动跟随系统深浅色
               </p>
             </div>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-muted border border-border shrink-0">
-            {themeOptions.map(({ value, label, icon: Icon }) => {
-              const active = themePreference === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setThemePreference(value)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                    active
-                      ? 'bg-card text-foreground shadow-xs border border-border'
-                      : 'text-muted-foreground hover:text-foreground border border-transparent'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <ThemeSwitcher variant="cards" />
         </div>
       </div>
 
       {/* Notifications Section */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+            <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
               <Bell className="w-4 h-4" />
             </div>
             <div>
@@ -171,7 +146,7 @@ export function PreferenceSettings() {
             </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <span className={`text-xs font-medium ${notificationsEnabledValue ? 'text-blue-600 dark:text-blue-400' : 'text-muted-foreground'}`}>
+            <span className={`text-xs font-medium ${notificationsEnabledValue ? 'text-signal-ink' : 'text-muted-foreground'}`}>
               {notificationsEnabledValue ? '已开启' : '已关闭'}
             </span>
             <Switch checked={notificationsEnabledValue} onCheckedChange={setNotificationsEnabled} />
@@ -180,9 +155,9 @@ export function PreferenceSettings() {
       </div>
 
       {/* Data Storage Locations Section */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-start gap-3.5 mb-5">
-          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
             <HardDrive className="w-4 h-4" />
           </div>
           <div>
@@ -217,9 +192,9 @@ export function PreferenceSettings() {
           </div>
         </div>
 
-        <div className="mt-4 flex items-start gap-2.5 p-3.5 bg-blue-500/10 border border-blue-500/25 rounded-lg">
-          <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
+        <div className="mt-4 flex items-start gap-2.5 p-3.5 bg-primary/10 border border-primary/25 rounded-lg">
+          <Info className="w-4 h-4 text-signal-ink shrink-0 mt-0.5" />
+          <p className="text-xs text-signal-ink leading-relaxed">
             <strong>说明：</strong>数据库与本地 AI 模型统一存放在应用数据目录中，便于集中备份与管理。
           </p>
         </div>

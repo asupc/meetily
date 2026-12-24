@@ -3,29 +3,12 @@
 @tailwind utilities;
 
 @keyframes vibrate {
-  0% {
-    transform: translate(0);
-  }
-
-  20% {
-    transform: translate(-2px, 2px);
-  }
-
-  40% {
-    transform: translate(-2px, -2px);
-  }
-
-  60% {
-    transform: translate(2px, 2px);
-  }
-
-  80% {
-    transform: translate(2px, -2px);
-  }
-
-  100% {
-    transform: translate(0);
-  }
+  0% { transform: translate(0); }
+  20% { transform: translate(-2px, 2px); }
+  40% { transform: translate(-2px, -2px); }
+  60% { transform: translate(2px, 2px); }
+  80% { transform: translate(2px, -2px); }
+  100% { transform: translate(0); }
 }
 
 .animate-vibrate {
@@ -33,129 +16,136 @@
 }
 
 @keyframes fade-in {
-  0% {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  0% { opacity: 0; transform: translateY(-4px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in {
-  animation: fade-in 0.35s ease-out;
+  animation: fade-in 0.25s ease-out;
 }
 
 @keyframes fade-in-up {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in-up {
-  animation: fade-in-up 0.45s ease-out forwards;
+  animation: fade-in-up 0.35s ease-out forwards;
 }
 
 @keyframes rec-pulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45);
-  }
-  50% {
-    box-shadow: 0 0 0 7px rgba(220, 38, 38, 0);
-  }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232, 70, 10, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(232, 70, 10, 0); }
 }
 
 .animate-rec-pulse {
   animation: rec-pulse 1.6s infinite;
 }
 
-.delay-75 {
-  animation-delay: 75ms;
+@keyframes led-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
 }
 
-.delay-100 {
-  animation-delay: 100ms;
+.animate-led-blink {
+  animation: led-blink 1.2s ease-in-out infinite;
 }
 
-.delay-150 {
-  animation-delay: 150ms;
-}
+.delay-75 { animation-delay: 75ms; }
+.delay-100 { animation-delay: 100ms; }
+.delay-150 { animation-delay: 150ms; }
 
 @layer base {
   :root {
-    /* Studio Alabaster Light Palette */
-    --background: 60 14% 96%;
-    --foreground: 240 10% 10%;
-    --sidebar: 60 11% 93%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 10%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 10%;
-    --primary: 221 83% 53%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 60 10% 94%;
-    --secondary-foreground: 240 6% 24%;
-    --muted: 60 14% 95%;
-    --muted-foreground: 240 4% 46%;
-    --accent: 60 9% 90%;
-    --accent-foreground: 240 10% 10%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 48 11% 89%;
-    --input: 48 10% 82%;
-    --ring: 221 83% 53%;
-    --radius: 0.625rem;
-    --chart-1: 221 83% 53%;
-    --chart-2: 160 84% 39%;
-    --chart-3: 197 37% 24%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 67%;
+    /* Broadcast Transport Console — Anodized Aluminum (Light) */
+    --background: 50 11% 89%;
+    --foreground: 220 7% 11%;
+    --sidebar: 50 9% 85%;
+    --card: 48 20% 96%;
+    --card-foreground: 220 7% 11%;
+    --popover: 48 25% 98%;
+    --popover-foreground: 220 7% 11%;
+    --primary: 17 92% 48%;
+    --primary-foreground: 20 25% 8%;
+    --signal-ink: 16 94% 39%;
+    --secondary: 50 9% 90%;
+    --secondary-foreground: 220 6% 15%;
+    --muted: 50 9% 92%;
+    --muted-foreground: 220 4% 34%;
+    --accent: 40 10% 89%;
+    --accent-foreground: 220 7% 11%;
+    --destructive: 2 76% 46%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 50 7% 76%;
+    --input: 50 6% 68%;
+    --ring: 17 92% 48%;
+    --radius: 0.25rem;
+    --chart-1: 17 92% 48%;
+    --chart-2: 145 55% 36%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 220 8% 30%;
+    --chart-5: 2 76% 46%;
+
+    /* 仪器专用：黑底数码屏、机械按键底边、面板高光、LED 灯珠 */
+    --lcd-bg: #141618;
+    --lcd-ink: #ff6b2c;
+    --key-bg: #f7f6f2;
+    --key-hover: #ffffff;
+    --key-border: #bcbcb4;
+    --key-edge: #b2b1a9;
+    --key-primary-edge: #a83205;
+    --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 1px 0 rgba(0, 0, 0, 0.04);
+    --lcd-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.55);
   }
 
   .dark {
-    /* Deep Obsidian Dark Palette */
-    --background: 220 18% 7%;
-    --foreground: 220 14% 96%;
-    --sidebar: 220 18% 9%;
-    --card: 220 19% 12%;
-    --card-foreground: 220 14% 96%;
-    --popover: 220 19% 14%;
-    --popover-foreground: 220 14% 96%;
-    --primary: 217 91% 60%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 220 18% 15%;
-    --secondary-foreground: 220 14% 92%;
-    --muted: 220 18% 11%;
-    --muted-foreground: 218 12% 60%;
-    --accent: 220 18% 18%;
-    --accent-foreground: 220 14% 98%;
-    --destructive: 0 68% 48%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 220 19% 18%;
-    --input: 220 18% 24%;
-    --ring: 217 91% 60%;
-    --chart-1: 217 91% 60%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
+    /* Broadcast Transport Console — Graphite Rack (Dark) */
+    --background: 220 8% 8%;
+    --foreground: 60 8% 92%;
+    --sidebar: 220 9% 7%;
+    --card: 220 8% 12%;
+    --card-foreground: 60 8% 92%;
+    --popover: 220 8% 15%;
+    --popover-foreground: 60 8% 92%;
+    --primary: 15 100% 57%;
+    --primary-foreground: 20 20% 8%;
+    --signal-ink: 18 100% 62%;
+    --secondary: 220 7% 17%;
+    --secondary-foreground: 60 6% 90%;
+    --muted: 220 7% 15%;
+    --muted-foreground: 220 5% 64%;
+    --accent: 220 7% 19%;
+    --accent-foreground: 60 8% 94%;
+    --destructive: 3 78% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 7% 23%;
+    --input: 220 7% 29%;
+    --ring: 15 100% 57%;
+    --chart-1: 15 100% 57%;
+    --chart-2: 145 55% 48%;
+    --chart-3: 38 92% 55%;
+    --chart-4: 220 10% 65%;
+    --chart-5: 3 78% 56%;
+
+    --lcd-bg: #0c0d0f;
+    --lcd-ink: #ff6b2c;
+    --key-bg: #25272b;
+    --key-hover: #2d3035;
+    --key-border: #3c3f46;
+    --key-edge: #0a0b0c;
+    --key-primary-edge: #8c2b04;
+    --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 1px 0 rgba(0, 0, 0, 0.35);
+    --lcd-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 }
 
 @layer base {
   * {
     @apply border-border;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(110, 110, 115, 0.35) transparent;
   }
 
-  /* 让原生控件（滚动条、输入框、日期选择器等）跟随深浅色 */
   :root {
     color-scheme: light;
   }
@@ -164,13 +154,21 @@
     color-scheme: dark;
   }
 
+  html,
   body {
-    @apply bg-background text-foreground antialiased;
-    overflow: hidden;
     height: 100%;
   }
 
-  /* Make the window draggable */
+  body {
+    @apply bg-background text-foreground antialiased font-sans;
+    overflow: hidden;
+  }
+
+  ::selection {
+    background-color: hsl(var(--primary) / 0.28);
+    color: hsl(var(--foreground));
+  }
+
   .titlebar {
     -webkit-app-region: drag;
     app-region: drag;
@@ -181,12 +179,7 @@
     app-region: no-drag;
   }
 
-  /* Sidebar surface utility */
-  .bg-sidebar {
-    background-color: hsl(var(--sidebar));
-  }
-
-  /* Custom scrollbar styles */
+  /* 方角细滚动条，hover 显信号橙 */
   .custom-scrollbar::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -197,37 +190,116 @@
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(120, 120, 130, 0.28);
-    border-radius: 999px;
-  }
-
-  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(148, 163, 184, 0.25);
+    background: rgba(110, 110, 115, 0.32);
+    border-radius: 0;
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgba(120, 120, 130, 0.48);
+    background: hsl(var(--primary) / 0.65);
+  }
+}
+
+@layer components {
+  /* 仪器面板：细实线边框、小倒角、顶部金属高光 */
+  .hw-panel {
+    background-color: hsl(var(--card));
+    color: hsl(var(--card-foreground));
+    border: 1px solid hsl(var(--border));
+    border-radius: 4px;
+    box-shadow: var(--panel-shadow);
   }
 
-  .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgba(148, 163, 184, 0.45);
+  /* 内嵌凹槽（屏幕井/读数井） */
+  .hw-lcd {
+    background-color: var(--lcd-bg);
+    color: var(--lcd-ink);
+    border-radius: 3px;
+    box-shadow: var(--lcd-shadow);
+    font-family: var(--font-plex-mono), ui-monospace, monospace;
   }
 
-  /* Firefox scrollbar */
-  .custom-scrollbar {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(120, 120, 130, 0.28) transparent;
+  /* 机械按键：底部 2px 硬边，按压整体下沉 2px */
+  .hw-key {
+    border: 1px solid var(--key-border);
+    border-radius: 3px;
+    background-color: var(--key-bg);
+    color: hsl(var(--foreground));
+    box-shadow: 0 2px 0 var(--key-edge);
+    transition: transform 75ms ease, box-shadow 75ms ease, background-color 120ms ease, border-color 120ms ease;
+  }
+  .hw-key:hover:not(:disabled) {
+    background-color: var(--key-hover);
+  }
+  .hw-key:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: 0 0 0 var(--key-edge);
+  }
+  .hw-key:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
-  .dark .custom-scrollbar {
-    scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+  /* 丝印标签：等宽、大写、宽字距 */
+  .hw-label {
+    font-family: var(--font-plex-mono), ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: hsl(var(--muted-foreground));
   }
 
-  /* BlockNote Editor - Override fixed dimensions and wide side padding for adaptive layout */
+  /* 方形 SMD 指示灯 */
+  .hw-led {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  /* 机架面板螺丝（仅签名控制台使用） */
+  .hw-screw {
+    position: relative;
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 35% 30%, #dedcd6, #8f8e88 72%, #6d6c67);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+    pointer-events: none;
+  }
+  .hw-screw::after {
+    content: '';
+    position: absolute;
+    left: 1px;
+    right: 1px;
+    top: 50%;
+    height: 1px;
+    background: rgba(0, 0, 0, 0.45);
+    transform: translateY(-50%) rotate(35deg);
+  }
+  .dark .hw-screw {
+    background: radial-gradient(circle at 35% 30%, #4c4f55, #26282c 72%, #17181b);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-vibrate,
+  .animate-rec-pulse,
+  .animate-led-blink,
+  .animate-fade-in,
+  .animate-fade-in-up {
+    animation: none !important;
+  }
+}
+
+@layer base {
+  /* BlockNote Editor：继承仪器面板底色与字体，覆盖固定宽度 */
   .bn-container {
     width: 100% !important;
     max-width: none !important;
     overflow: visible !important;
+    background: transparent !important;
   }
 
   .bn-editor {
@@ -235,6 +307,8 @@
     max-width: none !important;
     padding-inline: 16px !important;
     overflow: visible !important;
+    background: transparent !important;
+    color: hsl(var(--foreground)) !important;
   }
 
   .bn-editor .ProseMirror {
@@ -249,7 +323,6 @@
     table-layout: auto;
   }
 
-  /* Ensure BlockNote content area is responsive */
   .bn-block-outer {
     max-width: 100% !important;
   }
@@ -258,8 +331,97 @@
     max-width: none !important;
   }
 
-  /* Disable scrolling on any BlockNote wrapper elements */
   [data-node-type] {
     overflow: visible !important;
   }
+}
+
+@layer base {
+  /* BlockNote 菜单/选中态/链接接入信号橙与机架面板色 */
+  .bn-container {
+    --bn-colors-editor-background: hsl(var(--card)) !important;
+    --bn-colors-editor-text: hsl(var(--foreground)) !important;
+    --bn-colors-menu-background: hsl(var(--popover)) !important;
+    --bn-colors-menu-text: hsl(var(--popover-foreground)) !important;
+    --bn-colors-hovered-background: hsl(var(--accent)) !important;
+    --bn-colors-selected-background: hsl(var(--primary) / 0.16) !important;
+    --bn-colors-selected-text: hsl(var(--foreground)) !important;
+    --bn-colors-disabled-text: hsl(var(--muted-foreground)) !important;
+    --bn-colors-border: hsl(var(--border)) !important;
+    --bn-colors-side-menu: hsl(var(--muted-foreground)) !important;
+    --bn-colors-tooltip-background: #141618 !important;
+    --bn-colors-tooltip-text: #f5f4f0 !important;
+    --bn-border-radius-small: 3px !important;
+    --bn-border-radius-medium: 4px !important;
+    --bn-border-radius-large: 4px !important;
+  }
+
+  .bn-editor a {
+    color: hsl(var(--signal-ink)) !important;
+    text-decoration-color: hsl(var(--signal-ink) / 0.4) !important;
+  }
+
+  .bn-editor code,
+  .bn-editor .bn-inline-code {
+    font-family: var(--font-plex-mono), ui-monospace, monospace;
+    background-color: hsl(var(--muted)) !important;
+    border: 1px solid hsl(var(--border));
+    border-radius: 2px;
+    padding: 0.1em 0.35em;
+  }
+
+  /* Markdown 摘要排版（prose）融入仪器色板 */
+  .prose {
+    --tw-prose-body: hsl(var(--foreground) / 0.88);
+    --tw-prose-headings: hsl(var(--foreground));
+    --tw-prose-lead: hsl(var(--muted-foreground));
+    --tw-prose-links: hsl(var(--signal-ink));
+    --tw-prose-bold: hsl(var(--foreground));
+    --tw-prose-counters: hsl(var(--signal-ink));
+    --tw-prose-bullets: hsl(var(--primary));
+    --tw-prose-hr: hsl(var(--border));
+    --tw-prose-quotes: hsl(var(--foreground));
+    --tw-prose-quote-borders: hsl(var(--primary));
+    --tw-prose-captions: hsl(var(--muted-foreground));
+    --tw-prose-code: hsl(var(--signal-ink));
+    --tw-prose-pre-code: hsl(var(--foreground));
+    --tw-prose-pre-bg: hsl(var(--muted));
+    --tw-prose-th-borders: hsl(var(--border));
+    --tw-prose-td-borders: hsl(var(--border));
+  }
+
+  .prose h1,
+  .prose h2,
+  .prose h3 {
+    font-family: var(--font-space-grotesk), var(--font-source-sans-3), "PingFang SC", "Microsoft YaHei", sans-serif;
+    letter-spacing: -0.01em;
+  }
+}
+
+
+/* ---- Unlayered instrument overrides (高于 BlockNote / typography 注入的样式) ---- */
+.bn-container.bn-shadcn,
+.bn-container {
+  --bn-colors-editor-background: transparent !important;
+  --bn-colors-editor-text: hsl(var(--foreground)) !important;
+  --bn-colors-menu-background: hsl(var(--popover)) !important;
+  --bn-colors-menu-text: hsl(var(--popover-foreground)) !important;
+  --bn-colors-hovered-background: hsl(var(--accent)) !important;
+  --bn-colors-selected-background: hsl(var(--primary) / 0.16) !important;
+  --bn-colors-selected-text: hsl(var(--foreground)) !important;
+  --bn-colors-disabled-text: hsl(var(--muted-foreground)) !important;
+  --bn-colors-border: hsl(var(--border)) !important;
+  --bn-colors-side-menu: hsl(var(--muted-foreground)) !important;
+  --bn-colors-tooltip-background: #141618 !important;
+  --bn-colors-tooltip-text: #f5f4f0 !important;
+  --bn-border-radius-small: 3px !important;
+  --bn-border-radius-medium: 4px !important;
+  --bn-border-radius-large: 4px !important;
+}
+
+.bn-container .bn-editor,
+.bn-editor {
+  background-color: transparent !important;
+  background: transparent !important;
+  color: hsl(var(--foreground)) !important;
 }

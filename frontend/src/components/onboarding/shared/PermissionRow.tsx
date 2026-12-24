@@ -18,9 +18,9 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
   return (
     <div
       className={cn(
-        'flex items-center justify-between rounded-2xl border px-6 py-5',
-        'transition-all duration-200',
-        isAuthorized ? 'border-foreground bg-muted' : isDenied ? 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40' : 'bg-background border-border'
+        'flex items-center justify-between rounded-[3px] border px-4 py-4',
+        'transition-all duration-150',
+        isAuthorized ? 'border-emerald-500/50 bg-emerald-500/[0.06]' : isDenied ? 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40' : 'bg-muted/40 border-border'
       )}
     >
       {/* Left side: Icon + Info */}
@@ -28,8 +28,8 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
         {/* Icon */}
         <div
           className={cn(
-            'flex size-10 items-center justify-center rounded-full flex-shrink-0',
-            isAuthorized ? 'bg-border' : isDenied ? 'bg-red-100 dark:bg-red-950/60' : 'bg-muted'
+            'flex size-9 items-center justify-center rounded-[3px] flex-shrink-0',
+            isAuthorized ? 'bg-emerald-500/15' : isDenied ? 'bg-red-100 dark:bg-red-950/60' : 'bg-card border border-border'
           )}
         >
           <div className={cn(isAuthorized ? 'text-foreground' : isDenied ? 'text-red-500' : 'text-muted-foreground')}>{icon}</div>

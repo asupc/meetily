@@ -45,7 +45,7 @@ function renderHighlightedTerm(term: string, query: string): React.ReactNode {
   return (
     <>
       {before}
-      <mark className="rounded-sm bg-blue-500/25 px-0.5 text-foreground">
+      <mark className="rounded-sm bg-primary/25 px-0.5 text-foreground">
         {match}
       </mark>
       {after}
@@ -144,7 +144,7 @@ export function IndustryTerminologyPreviewDialog({
       <DialogContent className="sm:max-w-[780px] p-0 gap-0 overflow-hidden">
         <DialogHeader className="px-5 pt-5 pb-3 border-b border-border space-y-1">
           <DialogTitle className="flex items-center gap-2 text-base">
-            <BookOpen className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <BookOpen className="h-4 w-4 text-signal-ink" />
             <span>行业术语词库预览</span>
           </DialogTitle>
           <DialogDescription className="text-xs">
@@ -197,14 +197,14 @@ export function IndustryTerminologyPreviewDialog({
                   onClick={() => setActiveIndustryId(preset.id)}
                   className={`shrink-0 sm:shrink sm:w-full text-left rounded-md border px-2.5 py-2 transition-colors flex items-center justify-between gap-2 ${
                     isActive
-                      ? 'border-blue-500/60 bg-blue-500/12 text-foreground'
+                      ? 'border-primary/30 bg-primary/12 text-foreground'
                       : 'border-transparent hover:bg-muted/70 text-muted-foreground hover:text-foreground'
                   } ${hasZeroMatch && !isActive ? 'opacity-50' : ''}`}
                 >
                   <div className="min-w-0 flex items-center gap-1.5">
                     {isSelected && (
                       <span
-                        className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white"
+                        className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
                         title="已选用该行业"
                       >
                         <Check className="h-2.5 w-2.5" />
@@ -215,7 +215,7 @@ export function IndustryTerminologyPreviewDialog({
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums ${
                       normalizedQuery && matchCount > 0
-                        ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 font-medium'
+                        ? 'bg-primary/15 text-signal-ink font-medium'
                         : 'bg-muted text-muted-foreground'
                     }`}
                   >
@@ -274,8 +274,8 @@ export function IndustryTerminologyPreviewDialog({
                       onClick={() => onToggleIndustry(activePreset.id)}
                       className={`h-7 px-2.5 text-xs gap-1 ${
                         activeIsSelected
-                          ? 'border-blue-500/50 text-blue-700 dark:text-blue-300 bg-blue-500/10 hover:bg-blue-500/15'
-                          : 'bg-blue-600 hover:bg-blue-700 text-white'
+                          ? 'border-primary/30 text-signal-ink bg-primary/10 hover:bg-primary/15'
+                          : 'bg-primary hover:bg-primary text-primary-foreground'
                       }`}
                     >
                       {activeIsSelected ? (
@@ -334,7 +334,7 @@ export function IndustryTerminologyPreviewDialog({
                               key={preset.id}
                               type="button"
                               onClick={() => setActiveIndustryId(preset.id)}
-                              className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/15"
+                              className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-medium text-signal-ink hover:bg-primary/15"
                             >
                               <span>{preset.name}</span>
                               <span className="text-[11px] opacity-80">

@@ -230,7 +230,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
         {/* Microphone Selection */}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <Mic className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <Mic className="h-4 w-4 text-signal-ink" />
             <Label htmlFor="mic-selection" className="text-sm font-medium text-foreground">
               麦克风 <span className="text-xs font-normal text-muted-foreground">(Microphone)</span>
             </Label>
@@ -239,7 +239,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
                 <button
                   type="button"
                   aria-label="关于麦克风选择"
-                  className="text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
+                  className="text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-full"
                 >
                   <CircleHelp aria-hidden="true" className="h-3.5 w-3.5" />
                 </button>
@@ -318,7 +318,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
         {/* System Audio Selection */}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <Speaker className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <Speaker className="h-4 w-4 text-signal-ink" />
             <Label htmlFor="system-selection" className="text-sm font-medium text-foreground">
               系统音频 <span className="text-xs font-normal text-muted-foreground">(System Audio)</span>
             </Label>
@@ -327,7 +327,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
                 <button
                   type="button"
                   aria-label="关于系统音频选择"
-                  className="text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
+                  className="text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-full"
                 >
                   <CircleHelp aria-hidden="true" className="h-3.5 w-3.5" />
                 </button>

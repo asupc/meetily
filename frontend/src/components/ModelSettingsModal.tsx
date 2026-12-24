@@ -316,7 +316,7 @@ export function ModelSettingsModal({
             className={cn(
               'text-left rounded-lg border p-3 transition-colors cursor-pointer',
               protocol === 'openai'
-                ? 'border-blue-500 bg-blue-500/10'
+                ? 'border-primary bg-primary/10'
                 : 'border-border bg-background hover:border-foreground/30'
             )}
           >
@@ -326,7 +326,7 @@ export function ModelSettingsModal({
                 className={cn(
                   'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
                   protocol === 'openai'
-                    ? 'border-blue-500 bg-blue-600 text-white'
+                    ? 'border-primary bg-primary text-primary-foreground'
                     : 'border-muted-foreground/40'
                 )}
               >
@@ -347,7 +347,7 @@ export function ModelSettingsModal({
             className={cn(
               'text-left rounded-lg border p-3 transition-colors cursor-pointer',
               protocol === 'anthropic'
-                ? 'border-blue-500 bg-blue-500/10'
+                ? 'border-primary bg-primary/10'
                 : 'border-border bg-background hover:border-foreground/30'
             )}
           >
@@ -357,7 +357,7 @@ export function ModelSettingsModal({
                 className={cn(
                   'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
                   protocol === 'anthropic'
-                    ? 'border-blue-500 bg-blue-600 text-white'
+                    ? 'border-primary bg-primary text-primary-foreground'
                     : 'border-muted-foreground/40'
                 )}
               >
@@ -570,10 +570,10 @@ export function ModelSettingsModal({
         <Button
           type="button"
           className={cn(
-            'px-5 text-sm font-medium text-white rounded-lg',
+            'px-5 text-sm font-medium rounded-lg',
             isFormInvalid || isSaving
               ? 'bg-secondary text-muted-foreground border border-border cursor-not-allowed hover:bg-secondary'
-              : 'bg-blue-600 hover:bg-blue-700 shadow-sm'
+              : 'bg-primary hover:bg-primary/90 text-primary-foreground'
           )}
           onClick={() => void handleSave()}
           disabled={isFormInvalid || isSaving}

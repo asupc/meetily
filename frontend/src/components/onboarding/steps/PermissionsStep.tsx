@@ -94,7 +94,7 @@ export function PermissionsStep({ onFinish, finishing }: { onFinish: () => void;
       title="授予权限"
       description="Meetily 需要访问麦克风和系统音频才能录制会议"
     >
-      <div className="max-w-lg mx-auto space-y-6">
+      <div className="max-w-lg mx-auto space-y-5">
         {/* Permission Rows */}
         <div className="space-y-4">
           {/* Microphone */}

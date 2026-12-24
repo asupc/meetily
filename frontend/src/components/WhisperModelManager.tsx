@@ -473,9 +473,9 @@ export function ModelManager({
     return (
       <div className={`space-y-3 ${className}`}>
         <div className="animate-pulse space-y-3">
-          <div className="h-24 bg-card border border-border rounded-xl"></div>
-          <div className="h-24 bg-card border border-border rounded-xl"></div>
-          <div className="h-24 bg-card border border-border rounded-xl"></div>
+          <div className="h-24 bg-card border border-border rounded-lg"></div>
+          <div className="h-24 bg-card border border-border rounded-lg"></div>
+          <div className="h-24 bg-card border border-border rounded-lg"></div>
         </div>
       </div>
     );
@@ -483,7 +483,7 @@ export function ModelManager({
 
   if (error) {
     return (
-      <div className={`bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl p-4 ${className}`}>
+      <div className={`bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg p-4 ${className}`}>
         <p className="text-sm font-medium text-red-800 dark:text-red-300">加载模型失败</p>
         <p className="text-xs text-red-600 dark:text-red-400 mt-1">{error}</p>
       </div>
@@ -540,7 +540,7 @@ export function ModelManager({
 
       {/* Advanced Models */}
       {advancedModels.length > 0 && (
-        <div className="rounded-xl border border-border bg-card px-5 shadow-sm">
+        <div className="rounded-lg border border-border bg-card px-5 shadow-sm">
           <Accordion type="single" collapsible className="w-full">
             <AccordionItem value="advanced-models" className="border-b-0">
               <AccordionTrigger className="py-4 hover:no-underline">
@@ -638,178 +638,178 @@ function ModelCard({
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       className={`
-        relative rounded-xl border transition-all
+        relative rounded-lg border transition-all
         ${isSelected && isAvailable
-          ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm cursor-pointer'
+          ? 'border-primary bg-primary/20 dark:bg-primary/15 ring-1 ring-primary/30 shadow-sm cursor-pointer'
           : isAvailable
-            ? 'border-border bg-card hover:border-blue-500/50 hover:bg-accent/40 shadow-sm cursor-pointer'
+            ? 'border-border bg-card hover:border-primary/30 hover:bg-accent/40 shadow-sm cursor-pointer'
             : 'border-border bg-card hover:border-foreground/30 shadow-sm cursor-default'
-        }
-      `}
-      onClick={() => {
-        if (isAvailable) onSelect();
-      }}
-    >
-      {/* Recommended Badge */}
-      {isRecommended && (
-        <div className="absolute -top-2.5 right-4 bg-blue-600 text-white text-xs px-2.5 py-0.5 rounded-full font-medium shadow-sm">
-          推荐
-        </div>
-      )}
+ }
+ `}
+ onClick={() => {
+ if (isAvailable) onSelect();
+ }}
+ >
+ {/* Recommended Badge */}
+ {isRecommended && (
+ <div className="absolute -top-2.5 right-4 bg-primary text-primary-foreground text-xs px-2.5 py-0.5 rounded-full font-medium shadow-sm">
+ 推荐
+ </div>
+ )}
 
-      <div className="p-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0 flex-1">
-            {/* Icon Container */}
-            <div
-              className={`w-10 h-10 rounded-lg border flex items-center justify-center text-xl shrink-0 mt-0.5 ${
-                isSelected && isAvailable
-                  ? 'bg-blue-500/15 border-blue-500/30'
+ <div className="p-4">
+ <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+ <div className="flex items-start gap-3.5 min-w-0 flex-1">
+ {/* Icon Container */}
+ <div
+ className={`w-10 h-10 rounded-lg border flex items-center justify-center text-xl shrink-0 mt-0.5 ${
+ isSelected && isAvailable
+ ? 'bg-primary/15 border-primary/30'
                   : 'bg-secondary/80 border-border'
-              }`}
-            >
-              <span>{getModelIcon(model.accuracy)}</span>
-            </div>
+ }`}
+ >
+ <span>{getModelIcon(model.accuracy)}</span>
+ </div>
 
-            <div className="min-w-0 flex-1">
-              {/* Model Name and Badges */}
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-semibold text-foreground leading-snug">{displayName}</h3>
-                {isSelected && isAvailable && (
-                  <motion.span
-                    initial={{ scale: 0.9, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    className="inline-flex items-center gap-1 bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium"
-                  >
-                    <Check className="w-3 h-3" />
-                    当前使用
-                  </motion.span>
-                )}
-                {isQuantizedModel(model.name) && (
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
-                    getModelPerformanceBadge(model.name).color === 'green'
+ <div className="min-w-0 flex-1">
+ {/* Model Name and Badges */}
+ <div className="flex items-center gap-2 flex-wrap">
+ <h3 className="text-base font-semibold text-foreground leading-snug">{displayName}</h3>
+ {isSelected && isAvailable && (
+ <motion.span
+ initial={{ scale: 0.9, opacity: 0 }}
+ animate={{ scale: 1, opacity: 1 }}
+ className="inline-flex items-center gap-1 bg-primary text-primary-foreground px-2 py-0.5 rounded-full text-xs font-medium"
+ >
+ <Check className="w-3 h-3" />
+ 当前使用
+ </motion.span>
+ )}
+ {isQuantizedModel(model.name) && (
+ <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+ getModelPerformanceBadge(model.name).color === 'green'
                       ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                       : getModelPerformanceBadge(model.name).color === 'orange'
                         ? 'bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300'
                         : 'bg-secondary border-border text-foreground'
-                  }`}>
-                    {getModelPerformanceBadge(model.name).label}
-                  </span>
-                )}
-              </div>
+ }`}>
+ {getModelPerformanceBadge(model.name).label}
+ </span>
+ )}
+ </div>
 
-              {/* Tagline */}
-              <p className="text-sm text-muted-foreground mt-1">
-                {getModelTagline(model.name, model.speed, model.accuracy)}
-              </p>
+ {/* Tagline */}
+ <p className="text-sm text-muted-foreground mt-1">
+ {getModelTagline(model.name, model.speed, model.accuracy)}
+ </p>
 
-              {/* Model Specs Pills */}
-              <div className="flex flex-wrap items-center gap-2 mt-2.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
-                  <HardDrive className="w-3.5 h-3.5 text-foreground/70" />
-                  <span className="font-medium text-foreground/90">{formatFileSize(model.size_mb)}</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
-                  <Target className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
-                  <span>{accuracyLabelZh(model.accuracy)}</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
-                  <Zap className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                  <span>{speedLabelZh(model.speed)}</span>
-                </span>
-              </div>
-            </div>
-          </div>
+ {/* Model Specs Pills */}
+ <div className="flex flex-wrap items-center gap-2 mt-2.5">
+ <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+ <HardDrive className="w-3.5 h-3.5 text-foreground/70" />
+ <span className="font-medium text-foreground/90">{formatFileSize(model.size_mb)}</span>
+ </span>
+ <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+ <Target className="w-3.5 h-3.5 text-signal-ink" />
+ <span>{accuracyLabelZh(model.accuracy)}</span>
+ </span>
+ <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-secondary/80 border border-border/80 text-xs text-muted-foreground">
+ <Zap className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+ <span>{speedLabelZh(model.speed)}</span>
+ </span>
+ </div>
+ </div>
+ </div>
 
-          {/* Status/Action */}
-          <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-2">
-            {isAvailable && (
-              <>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
-                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
-                  <span className="text-xs font-medium">已就绪</span>
-                </div>
-                <AnimatePresence>
-                  {(isHovered || !isSelected) && (
-                    <motion.button
-                      type="button"
-                      initial={{ opacity: 0.5, scale: 0.95 }}
-                      animate={{ opacity: isHovered ? 1 : 0.65, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      transition={{ duration: 0.15 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete();
-                      }}
-                      className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                      title="删除模型以释放空间"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </motion.button>
-                  )}
-                </AnimatePresence>
-              </>
-            )}
+ {/* Status/Action */}
+ <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-2">
+ {isAvailable && (
+ <>
+ <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+ <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
+ <span className="text-xs font-medium">已就绪</span>
+ </div>
+ <AnimatePresence>
+ {(isHovered || !isSelected) && (
+ <motion.button
+ type="button"
+ initial={{ opacity: 0.5, scale: 0.95 }}
+ animate={{ opacity: isHovered ? 1 : 0.65, scale: 1 }}
+ exit={{ opacity: 0, scale: 0.9 }}
+ transition={{ duration: 0.15 }}
+ onClick={(e) => {
+ e.stopPropagation();
+ onDelete();
+ }}
+ className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-colors"
+ title="删除模型以释放空间"
+ >
+ <Trash2 className="w-4 h-4" />
+ </motion.button>
+ )}
+ </AnimatePresence>
+ </>
+ )}
 
-            {isMissing && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDownload();
-                }}
-                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
-              >
-                <Download className="w-4 h-4" />
-                <span>下载</span>
-              </button>
-            )}
+ {isMissing && (
+ <button
+ type="button"
+ onClick={(e) => {
+ e.stopPropagation();
+ onDownload();
+ }}
+ className="inline-flex items-center gap-1.5 bg-primary hover:bg-primary text-primary-foreground px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+ >
+ <Download className="w-4 h-4" />
+ <span>下载</span>
+ </button>
+ )}
 
-            {downloadProgress === null && isError && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDownload();
-                }}
-                className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>重试</span>
-              </button>
-            )}
+ {downloadProgress === null && isError && (
+ <button
+ type="button"
+ onClick={(e) => {
+ e.stopPropagation();
+ onDownload();
+ }}
+ className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-primary-foreground px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+ >
+ <RotateCcw className="w-4 h-4" />
+ <span>重试</span>
+ </button>
+ )}
 
-            {isCorrupted && (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete();
-                  }}
-                  className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>删除</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDownload();
-                  }}
-                  className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>重新下载</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+ {isCorrupted && (
+ <div className="flex gap-2">
+ <button
+ type="button"
+ onClick={(e) => {
+ e.stopPropagation();
+ onDelete();
+ }}
+ className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-primary-foreground px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+ >
+ <Trash2 className="w-4 h-4" />
+ <span>删除</span>
+ </button>
+ <button
+ type="button"
+ onClick={(e) => {
+ e.stopPropagation();
+ onDownload();
+ }}
+ className="inline-flex items-center gap-1.5 bg-primary hover:bg-primary text-primary-foreground px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+ >
+ <Download className="w-4 h-4" />
+ <span>重新下载</span>
+ </button>
+ </div>
+ )}
+ </div>
+ </div>
 
-        {/* Download error banner with resume hint */}
-        {downloadProgress === null && isError && typeof model.status === 'object' && 'Error' in model.status && (
+ {/* Download error banner with resume hint */}
+ {downloadProgress === null && isError && typeof model.status === 'object' && 'Error' in model.status && (
           <div className="mt-3 pt-3 border-t border-red-500/20 text-xs text-red-600 dark:text-red-400 space-y-1">
             <p className="font-medium break-words">下载中断：{model.status.Error}</p>
             <p className="text-muted-foreground">已下载的进度会保留，点击“重试”将自动断点续传。</p>
@@ -826,11 +826,11 @@ function ModelCard({
           >
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-blue-600 dark:text-blue-400">
+                <span className="text-sm font-medium text-signal-ink">
                   {isCancelling ? '正在取消…' : '正在下载…'}
                 </span>
                 {!isCancelling && (
-                  <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">{Math.round(downloadProgress)}%</span>
+                  <span className="text-sm font-semibold text-signal-ink">{Math.round(downloadProgress)}%</span>
                 )}
               </div>
               {isCancelling ? (
@@ -853,7 +853,7 @@ function ModelCard({
             </div>
             <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
               <motion.div
-                className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full"
+                className="h-full bg-primary rounded-[2px]"
                 initial={{ width: 0 }}
                 animate={{ width: `${downloadProgress}%` }}
                 transition={{ duration: 0.3, ease: 'easeOut' }}

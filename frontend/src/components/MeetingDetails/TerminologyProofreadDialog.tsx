@@ -227,7 +227,7 @@ export function TerminologyProofreadDialog({
           <DialogTitle className="flex items-center gap-2">
             {isProcessing ? (
               <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+                <Loader2 className="h-5 w-5 animate-spin text-signal-ink" />
                 正在进行行业术语校对…
               </>
             ) : error ? (
@@ -237,7 +237,7 @@ export function TerminologyProofreadDialog({
               </>
             ) : (
               <>
-                <Sparkles className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                <Sparkles className="h-5 w-5 text-signal-ink" />
                 行业词表 + LLM 术语校对
               </>
             )}
@@ -255,7 +255,7 @@ export function TerminologyProofreadDialog({
           {!isProcessing && !error && (
             <div className="space-y-2.5">
               {meetingContextPrompt && (
-                <div className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-1.5 text-xs text-blue-700 dark:text-blue-300">
+                <div className="rounded-md border border-primary/25 bg-primary/10 px-2.5 py-1.5 text-xs text-signal-ink">
                   已关联本次会议录入的主题与背景信息，将一并用于术语校对。
                 </div>
               )}
@@ -272,7 +272,7 @@ export function TerminologyProofreadDialog({
             <div className="space-y-2 py-2">
               <div className="w-full bg-border rounded-full h-3 overflow-hidden">
                 <div
-                  className="bg-blue-600 h-3 rounded-full transition-all duration-300 ease-out"
+                  className="bg-primary h-3 rounded-full transition-all duration-300 ease-out"
                   style={{ width: `${Math.min(progress.progress_percentage, 100)}%` }}
                 />
               </div>
@@ -317,7 +317,7 @@ export function TerminologyProofreadDialog({
               </Button>
               <Button
                 onClick={handleStartProofread}
-                className="bg-blue-600 hover:bg-blue-700"
+                className="bg-primary hover:bg-primary"
                 disabled={(vocabulary.length === 0 && !meetingContextPrompt.trim()) || transcriptCount === 0}
               >
                 <Sparkles className="h-4 w-4 mr-2" />

@@ -1,62 +1,28 @@
 interface StatusOverlaysProps {
-  // Status flags
   isProcessing: boolean;      // Processing transcription after recording stops
   isSaving: boolean;          // Saving transcript to database
-
-  // Layout
-  sidebarCollapsed: boolean;  // For responsive margin calculation
+  sidebarCollapsed?: boolean; // 保留兼容旧调用，新布局不再依赖侧边栏宽度偏移
 }
 
-// Internal reusable component for individual status overlays
-interface StatusOverlayProps {
-  show: boolean;
-  message: string;
-  sidebarCollapsed: boolean;
-}
-
-function StatusOverlay({ show, message, sidebarCollapsed }: StatusOverlayProps) {
+function StatusOverlay({ show, message }: { show: boolean; message: string }) {
   if (!show) return null;
 
   return (
-    <div className="fixed bottom-4 left-0 right-0 z-10">
-      <div
-        className="flex justify-center pl-8 transition-[margin] duration-300"
-        style={{
-          marginLeft: sidebarCollapsed ? '4rem' : '16rem'
-        }}
-      >
-        <div className="w-2/3 max-w-[750px] flex justify-center">
-          <div className="bg-background rounded-lg shadow-lg px-4 py-2 flex items-center space-x-2">
-            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-foreground"></div>
-            <span className="text-sm text-foreground">{message}</span>
-          </div>
-        </div>
-      </div>
+    <div className="flex items-center gap-2.5 rounded-[3px] bg-[#16181b] text-[#f5f4f0] border border-[#34373d] px-3 py-2 shadow-[0_4px_16px_rgba(0,0,0,0.25)]">
+      <div className="h-3 w-3 animate-spin rounded-[1px] border-2 border-primary border-t-transparent" />
+      <span className="text-xs font-medium">{message}</span>
     </div>
   );
 }
 
-// Main exported component - renders multiple status overlays
-export function StatusOverlays({
-  isProcessing,
-  isSaving,
-  sidebarCollapsed
-}: StatusOverlaysProps) {
-  return (
-    <>
-      {/* Processing status overlay - shown after recording stops while finalizing transcription */}
-      <StatusOverlay
-        show={isProcessing}
-        message="正在完成转录…"
-        sidebarCollapsed={sidebarCollapsed}
-      />
+// Main exported component - renders processing/saving status plates at bottom-right of workbench
+export function StatusOverlays({ isProcessing, isSaving }: StatusOverlaysProps) {
+  if (!isProcessing && !isSaving) return null;
 
-      {/* Saving status overlay - shown while saving transcript to database */}
-      <StatusOverlay
-        show={isSaving}
-        message="正在保存转录…"
-        sidebarCollapsed={sidebarCollapsed}
-      />
-    </>
+  return (
+    <div className="pointer-events-none absolute bottom-5 right-5 z-20 flex flex-col items-end gap-2">
+      <StatusOverlay show={isProcessing} message="正在完成转录…" />
+      <StatusOverlay show={isSaving} message="正在保存转录…" />
+    </div>
   );
 }

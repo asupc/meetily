@@ -25,13 +25,13 @@ export async function showRecordingNotification(): Promise<void> {
             <p className="text-sm font-medium text-foreground">
               {t('recording.startNotificationBody')}
             </p>
-            <label className="flex items-center gap-2 text-xs cursor-pointer hover:bg-blue-100 dark:hover:bg-blue-950/60 p-2 rounded transition-colors">
+            <label className="flex items-center gap-2 text-xs cursor-pointer hover:bg-primary/10 dark:hover:bg-primary/20 p-2 rounded transition-colors">
               <input
                 type="checkbox"
                 onChange={(e) => {
                   dontShowAgain = e.target.checked;
                 }}
-                className="rounded border-border text-blue-600 dark:text-blue-400 focus:ring-blue-500 focus:ring-2"
+                className="rounded border-border text-signal-ink focus:ring-primary focus:ring-2"
               />
               <span className="select-none text-foreground">{t('recording.dontShowAgain')}</span>
             </label>

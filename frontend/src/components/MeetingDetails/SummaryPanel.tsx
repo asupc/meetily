@@ -245,7 +245,7 @@ export function SummaryPanel({
   return (
     <div className="flex-1 min-w-0 flex flex-col bg-card overflow-hidden h-full w-full @container">
       {/* Top-level actions — always visible, same pattern as TranscriptPanel */}
-      <div className="px-5 py-3 bg-card border-b border-border">
+      <div className="px-4 py-2.5 min-h-[54px] bg-muted/45 border-b border-border flex items-center">
         <div className="flex items-center justify-center w-full min-w-0 gap-2 flex-wrap">
           <div className="flex-shrink-0 min-w-0">
             <SummaryGeneratorButtonGroup
@@ -283,7 +283,7 @@ export function SummaryPanel({
       {isSummaryLoading ? (
         <div className="flex items-center justify-center flex-1">
           <div className="text-center">
-            <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500 mb-4"></div>
+            <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary mb-4"></div>
             <p className="text-muted-foreground">正在生成 AI 摘要…</p>
           </div>
         </div>
@@ -318,7 +318,7 @@ export function SummaryPanel({
           {summaryStatus !== 'idle' && (
             <div className={`mt-4 p-4 rounded-lg ${summaryStatus === 'error' ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' :
               summaryStatus === 'completed' ? 'bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300' :
-                'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                'bg-primary/10 dark:bg-primary/20 text-signal-ink'
               }`}>
               <p className="text-sm font-medium">{getSummaryStatusMessage(summaryStatus)}</p>
             </div>

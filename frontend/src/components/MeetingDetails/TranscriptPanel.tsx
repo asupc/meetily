@@ -205,9 +205,9 @@ export function TranscriptPanel({
   );
 
   return (
-    <div className="flex h-full min-w-0 w-full bg-background flex-col relative @container">
+    <div className="flex h-full min-w-0 w-full bg-card flex-col relative @container">
       {/* Title area */}
-      <div className="px-4 py-3 bg-card/70 border-b border-border">
+      <div className="px-4 py-2.5 min-h-[54px] bg-muted/45 border-b border-border">
         <TranscriptButtonGroup
           transcriptCount={effectiveTranscriptCount}
           onCopyTranscript={onCopyTranscript}
@@ -226,21 +226,21 @@ export function TranscriptPanel({
 
       {/* Live banner when THIS meeting is re-transcribing over existing transcripts */}
       {isCurrentMeetingTranscribing && convertedSegments.length > 0 && activeJob && (
-        <div className="px-4 py-2.5 bg-blue-500/10 border-b border-blue-500/20 flex items-center justify-between gap-3">
+        <div className="px-4 py-2.5 bg-primary/10 border-b border-primary/20 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+            <Loader2 className="w-4 h-4 animate-spin text-signal-ink shrink-0" />
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-foreground truncate">
                   {isCancellingJob ? '正在取消转录…' : activeJob.message || '正在后台转录音频…'}
                 </span>
-                <span className="text-blue-600 dark:text-blue-400 font-medium shrink-0">
+                <span className="text-signal-ink font-medium shrink-0">
                   {Math.round(activeJob.progress_percentage)}%
                 </span>
               </div>
-              <div className="w-full bg-border rounded-full h-1.5 overflow-hidden">
+              <div className="w-full bg-muted border border-border rounded-[2px] h-2 overflow-hidden">
                 <div
-                  className="bg-blue-600 h-1.5 rounded-full transition-all duration-300"
+                  className="bg-primary h-full transition-all duration-300"
                   style={{ width: `${Math.min(activeJob.progress_percentage, 100)}%` }}
                 />
               </div>
@@ -287,8 +287,8 @@ export function TranscriptPanel({
         {!isRecording && convertedSegments.length === 0 ? (
           isCurrentMeetingTranscribing && activeJob ? (
             <div className="h-full flex flex-col items-center justify-center px-6 text-center">
-              <div className="w-12 h-12 rounded-2xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center mb-4">
-                <Loader2 className="w-6 h-6 animate-spin text-blue-600 dark:text-blue-400" />
+              <div className="w-12 h-12 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center mb-4">
+                <Loader2 className="w-6 h-6 animate-spin text-signal-ink" />
               </div>
               <p className="text-base font-semibold text-foreground">
                 {isCancellingJob ? '正在取消转录…' : '正在转录本次录音…'}
@@ -297,9 +297,9 @@ export function TranscriptPanel({
                 {activeJob.message || '正在后台处理音频文件，请稍候…'}
               </p>
               <div className="w-full max-w-xs mt-4 space-y-1.5">
-                <div className="w-full bg-border rounded-full h-2.5 overflow-hidden">
+                <div className="w-full bg-muted border border-border rounded-[2px] h-2.5 overflow-hidden">
                   <div
-                    className="bg-blue-600 h-2.5 rounded-full transition-all duration-300 ease-out"
+                    className="bg-primary h-full transition-all duration-300 ease-out"
                     style={{ width: `${Math.min(activeJob.progress_percentage, 100)}%` }}
                   />
                 </div>
@@ -322,7 +322,7 @@ export function TranscriptPanel({
             </div>
           ) : (
             <div className="h-full flex flex-col items-center justify-center px-6 text-center">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/12 border border-amber-500/20 flex items-center justify-center mb-4">
+              <div className="w-12 h-12 rounded-lg bg-amber-500/12 border border-amber-500/20 flex items-center justify-center mb-4">
                 <Mic className="w-6 h-6 text-amber-600 dark:text-amber-400" />
               </div>
               <p className="text-base font-semibold text-foreground">本次会议暂无转录内容</p>
@@ -337,7 +337,7 @@ export function TranscriptPanel({
                 <Button
                   type="button"
                   disabled={isOtherMeetingTranscribing}
-                  className="mt-5 bg-blue-600 hover:bg-blue-700 text-white"
+                  className="mt-5 bg-primary hover:bg-primary text-primary-foreground"
                   onClick={() => setShowRetranscribeDialog(true)}
                 >
                   <Sparkles className="w-4 h-4 mr-2" />

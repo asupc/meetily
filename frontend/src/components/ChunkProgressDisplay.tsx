@@ -78,7 +78,7 @@ export function ChunkProgressDisplay({
       case 'completed':
         return 'text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/40 border-green-200 dark:border-green-900';
       case 'processing':
-        return 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-900';
+        return 'text-signal-ink bg-primary/[0.06] dark:bg-primary/20 border-primary/30';
       case 'failed':
         return 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900';
       case 'pending':
@@ -142,7 +142,7 @@ export function ChunkProgressDisplay({
 
         <div className="w-full bg-border rounded-full h-2">
           <div
-            className="bg-blue-600 h-2 rounded-full transition-all duration-300 ease-out"
+            className="bg-primary h-2 rounded-full transition-all duration-300 ease-out"
             style={{ width: `${completionPercentage}%` }}
           />
         </div>
@@ -158,7 +158,7 @@ export function ChunkProgressDisplay({
         </div>
 
         <div className="text-center">
-          <div className="text-lg font-semibold text-blue-600 dark:text-blue-400">
+          <div className="text-lg font-semibold text-signal-ink">
             {progress.processing_chunks}
           </div>
           <div className="text-muted-foreground">处理中</div>
@@ -181,10 +181,10 @@ export function ChunkProgressDisplay({
 
       {/* Time Estimate */}
       {progress.estimated_remaining_ms && progress.estimated_remaining_ms > 0 && (
-        <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg p-3 mb-4">
+        <div className="bg-primary/[0.06] dark:bg-primary/20 border border-primary/30 rounded-lg p-3 mb-4">
           <div className="flex items-center space-x-2">
-            <span className="text-blue-600 dark:text-blue-400">⏱️</span>
-            <span className="text-sm text-blue-800 dark:text-blue-300">
+            <span className="text-signal-ink">⏱️</span>
+            <span className="text-sm text-signal-ink">
               预计剩余时间：{formatTimeRemaining(progress.estimated_remaining_ms)}
             </span>
           </div>
@@ -221,7 +221,7 @@ export function ChunkProgressDisplay({
 
                   {chunk.status === 'processing' && (
                     <div className="flex items-center space-x-1">
-                      <div className="animate-spin w-3 h-3 border border-blue-600 border-t-transparent rounded-full"></div>
+                      <div className="animate-spin w-3 h-3 border border-primary border-t-transparent rounded-full"></div>
                     </div>
                   )}
                 </div>
@@ -274,9 +274,9 @@ export function ChunkProgressMini({ progress, className = '' }: { progress: Proc
         </span>
       </div>
 
-      <div className="w-full bg-border rounded-full h-1.5 mb-2">
+      <div className="w-full bg-muted border border-border rounded-[2px] h-2 mb-2">
         <div
-          className="bg-blue-600 h-1.5 rounded-full transition-all duration-300"
+          className="bg-primary h-full transition-all duration-300"
           style={{ width: `${completionPercentage}%` }}
         />
       </div>
@@ -284,7 +284,7 @@ export function ChunkProgressMini({ progress, className = '' }: { progress: Proc
       <div className="text-xs text-muted-foreground">
         {progress.completed_chunks} / {progress.total_chunks} 分段
         {progress.processing_chunks > 0 && (
-          <span className="ml-2 text-blue-600 dark:text-blue-400">
+          <span className="ml-2 text-signal-ink">
             （{progress.processing_chunks} 个处理中）
           </span>
         )}

@@ -381,8 +381,8 @@ export function ParakeetModelManager({
     return (
       <div className={`space-y-3 ${className}`}>
         <div className="animate-pulse space-y-3">
-          <div className="h-24 bg-card border border-border rounded-xl"></div>
-          <div className="h-24 bg-card border border-border rounded-xl"></div>
+          <div className="h-24 bg-card border border-border rounded-lg"></div>
+          <div className="h-24 bg-card border border-border rounded-lg"></div>
         </div>
       </div>
     );
@@ -390,7 +390,7 @@ export function ParakeetModelManager({
 
   if (error) {
     return (
-      <div className={`bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl p-4 ${className}`}>
+      <div className={`bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg p-4 ${className}`}>
         <p className="text-sm font-medium text-red-800 dark:text-red-300">加载模型失败</p>
         <p className="text-xs text-red-600 dark:text-red-400 mt-1">{error}</p>
       </div>
@@ -526,11 +526,11 @@ function ModelCard({
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       className={`
-        relative rounded-xl border transition-all
+        relative rounded-lg border transition-all
         ${isSelected && isAvailable
-          ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm cursor-pointer'
+          ? 'border-primary bg-primary/20 dark:bg-primary/15 ring-1 ring-primary/30 shadow-sm cursor-pointer'
           : isAvailable
-            ? 'border-border bg-card hover:border-blue-500/50 hover:bg-accent/40 shadow-sm cursor-pointer'
+            ? 'border-border bg-card hover:border-primary/30 hover:bg-accent/40 shadow-sm cursor-pointer'
             : 'border-border bg-card hover:border-foreground/30 shadow-sm cursor-default'
         }
       `}
@@ -540,7 +540,7 @@ function ModelCard({
     >
       {/* Recommended Badge */}
       {isRecommended && (
-        <div className="absolute -top-2.5 right-4 bg-blue-600 text-white text-xs px-2.5 py-0.5 rounded-full font-medium shadow-sm">
+        <div className="absolute -top-2.5 right-4 bg-primary text-primary-foreground text-xs px-2.5 py-0.5 rounded-full font-medium shadow-sm">
           推荐
         </div>
       )}
@@ -551,7 +551,7 @@ function ModelCard({
             <div
               className={`w-10 h-10 rounded-lg border flex items-center justify-center text-xl shrink-0 mt-0.5 ${
                 isSelected && isAvailable
-                  ? 'bg-blue-500/15 border-blue-500/30'
+                  ? 'bg-primary/15 border-primary/30'
                   : 'bg-secondary/80 border-border'
               }`}
             >
@@ -566,7 +566,7 @@ function ModelCard({
                   <motion.span
                     initial={{ scale: 0.9, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    className="inline-flex items-center gap-1 bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium"
+                    className="inline-flex items-center gap-1 bg-primary text-primary-foreground px-2 py-0.5 rounded-full text-xs font-medium"
                   >
                     <Check className="w-3 h-3" />
                     当前使用
@@ -626,7 +626,7 @@ function ModelCard({
                   e.stopPropagation();
                   onDownload();
                 }}
-                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+                className="inline-flex items-center gap-1.5 bg-primary hover:bg-primary text-primary-foreground px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
                 <Download className="w-4 h-4" />
                 <span>下载</span>
@@ -666,7 +666,7 @@ function ModelCard({
                     e.stopPropagation();
                     onDownload();
                   }}
-                  className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-primary hover:bg-primary text-primary-foreground px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
                 >
                   <Download className="w-4 h-4" />
                   <span>重新下载</span>
@@ -686,11 +686,11 @@ function ModelCard({
           >
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-blue-600 dark:text-blue-400">
+                <span className="text-sm font-medium text-signal-ink">
                   {isCancelling ? '正在取消…' : '正在下载…'}
                 </span>
                 {!isCancelling && (
-                  <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
+                  <span className="text-sm font-semibold text-signal-ink">
                     {Math.round(displayedProgress)}%
                   </span>
                 )}
@@ -715,7 +715,7 @@ function ModelCard({
             </div>
             <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
               <motion.div
-                className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full"
+                className="h-full bg-primary rounded-[2px]"
                 initial={{ width: 0 }}
                 animate={{ width: `${displayedProgress}%` }}
                 transition={{ duration: 0.3, ease: 'easeOut' }}

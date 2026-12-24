@@ -176,19 +176,19 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
   const hasContent = hasRecordingDraftContent(draft);
 
   return (
-    <div className="w-full rounded-xl border border-border bg-card/85 shadow-sm p-5 space-y-4">
+    <div className="w-full rounded-[3px] border border-border bg-muted/30 p-5 space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3.5">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             {isRecording ? (
               <span
-                className={`inline-block w-2.5 h-2.5 rounded-full ${
-                  isPaused ? 'bg-amber-500' : 'bg-blue-500 animate-pulse'
+                className={`hw-led ${
+                  isPaused ? 'bg-amber-500' : 'bg-primary animate-led-blink'
                 }`}
               />
             ) : (
-              <Sparkles className="w-4 h-4 text-blue-500" />
+              <Sparkles className="w-4 h-4 text-signal-ink" />
             )}
             <h2 className="text-sm font-semibold text-foreground">
               {isRecording
@@ -306,7 +306,7 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
                 );
                 setPreviewOpen(true);
               }}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-signal-ink hover:underline cursor-pointer"
             >
               <Eye className="w-3 h-3" />
               <span>预览词表</span>
@@ -323,10 +323,10 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
             return (
               <div
                 key={preset.id}
-                className={`inline-flex items-center rounded-md border text-xs font-medium transition-colors overflow-hidden ${
+                className={`inline-flex items-center rounded-[3px] border text-xs font-medium transition-colors overflow-hidden ${
                   selected
-                    ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300'
-                    : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                    ? 'border-primary/60 bg-primary/10 text-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground'
                 }`}
               >
                 <button
@@ -335,7 +335,7 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
                   title={preset.description}
                   className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 cursor-pointer"
                 >
-                  {selected && <Check className="h-3 w-3 shrink-0" />}
+                  {selected && <Check className="h-3 w-3 shrink-0 text-signal-ink" />}
                   <span>{preset.name}</span>
                 </button>
                 <button
@@ -348,7 +348,7 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
                   aria-label={`预览 ${preset.name} 术语词表`}
                   className={`inline-flex items-center justify-center px-1.5 py-1 border-l transition-colors cursor-pointer ${
                     selected
-                      ? 'border-blue-500/30 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300'
+                      ? 'border-primary/30 hover:bg-primary/15 text-signal-ink'
                       : 'border-border/70 hover:bg-muted text-muted-foreground hover:text-foreground'
                   }`}
                 >

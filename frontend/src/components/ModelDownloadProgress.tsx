@@ -17,24 +17,24 @@ export function ModelDownloadProgress({ status, modelName, onCancel }: ModelDown
   const isCompleted = progress >= 100;
 
   return (
-    <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg p-4">
+    <div className="hw-panel p-4">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center space-x-2">
-          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600"></div>
-          <span className="text-sm font-medium text-blue-900 dark:text-blue-200">
+          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary"></div>
+          <span className="text-sm font-medium text-signal-ink">
             {isCompleted ? '正在完成配置…' : `正在下载 ${modelName}`}
           </span>
         </div>
       </div>
       
       <div className="relative">
-        <div className="w-full bg-blue-200 dark:bg-blue-900/60 rounded-full h-2">
-          <div 
-            className="bg-blue-600 h-2 rounded-full transition-all duration-300 ease-out"
+        <div className="w-full overflow-hidden rounded-[2px] border border-border/60 bg-muted h-2.5">
+          <div
+            className="bg-primary h-full transition-all duration-300 ease-out"
             style={{ width: `${Math.min(progress, 100)}%` }}
           />
         </div>
-        <div className="flex justify-between text-xs text-blue-700 dark:text-blue-300 mt-1">
+        <div className="flex justify-between text-xs text-signal-ink mt-1">
           <span>已完成 {Math.round(progress)}%</span>
           {!isCompleted && (
             <span className="animate-pulse">正在下载…</span>
@@ -74,7 +74,7 @@ export function ProgressRing({ progress, size = 40, strokeWidth = 3 }: ProgressR
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke="#e5e7eb"
+          stroke="hsl(var(--border))"
           strokeWidth={strokeWidth}
           fill="transparent"
         />
@@ -82,7 +82,7 @@ export function ProgressRing({ progress, size = 40, strokeWidth = 3 }: ProgressR
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke="#3b82f6"
+          stroke="hsl(var(--primary))"
           strokeWidth={strokeWidth}
           strokeDasharray={strokeDasharray}
           strokeDashoffset={strokeDashoffset}
@@ -91,7 +91,7 @@ export function ProgressRing({ progress, size = 40, strokeWidth = 3 }: ProgressR
           className="transition-all duration-300 ease-in-out"
         />
       </svg>
-      <span className="absolute text-xs font-medium text-blue-600 dark:text-blue-400">
+      <span className="absolute text-xs font-medium text-signal-ink">
         {Math.round(progress)}%
       </span>
     </div>

@@ -177,7 +177,7 @@ export function LanguageSelection({
           value={selectedLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
           disabled={disabled}
-          className="w-full px-3 py-2 text-sm bg-background border border-border rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 disabled:bg-muted disabled:text-muted-foreground"
+          className="w-full px-3 py-2 text-sm bg-background border border-border rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary disabled:bg-muted disabled:text-muted-foreground"
         >
           {availableLanguages.map((language) => (
             <option key={language.code} value={language.code}>
@@ -207,7 +207,7 @@ export function LanguageSelection({
             </div>
           )}
           {selectedLanguage === 'auto-translate' && (
-            <div className="p-2 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded text-blue-800 dark:text-blue-300">
+            <div className="p-2 bg-primary/[0.06] dark:bg-primary/20 border border-primary/30 rounded text-signal-ink">
               <p className="font-medium">🌐 翻译模式已启用</p>
               <p className="mt-1">所有音频将自动翻译为英文。适用于需要英文输出的多语言会议。</p>
             </div>

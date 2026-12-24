@@ -301,144 +301,144 @@ export function BuiltInModelManager({
             <div
               key={model.name}
               className={cn(
-                'p-4 rounded-xl border transition-all',
+                'p-4 rounded-lg border transition-all',
                 selectedModel === model.name
-                  ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-blue-500/30 shadow-sm'
+                  ? 'border-primary bg-primary/20 dark:bg-primary/15 ring-1 ring-primary/30 shadow-sm'
                   : 'bg-muted/50 border-border hover:border-foreground/30 hover:bg-accent/40',
                 isAvailable && !modelIsDownloading && 'cursor-pointer'
-              )}
-              onClick={() => {
-                if (isAvailable && !modelIsDownloading) {
-                  onModelSelect(model.name);
-                }
-              }}
-            >
-            <div className="space-y-3">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="min-w-0 break-words text-base font-semibold leading-snug text-foreground">{model.display_name || model.name}</span>
-                    {isAvailable && (
-                      <>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-                          已就绪
-                        </span>
-                        {selectedModel === model.name && (
-                          <span className="shrink-0 rounded-full bg-blue-600 px-2 py-0.5 text-xs font-medium text-white">
-                            当前使用
-                          </span>
-                        )}
-                      </>
-                    )}
-                    {isCorrupted && (
-                      <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
-                        <BadgeAlert className="h-3 w-3" />
-                        文件损坏
-                      </span>
-                    )}
-                    {isError && (
-                      <span className="shrink-0 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
-                        出错
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:ml-4 sm:w-auto sm:justify-end">
-                  {/* Not Downloaded - Show Download button */}
-                  {isNotDownloaded && !modelIsDownloading && (
-                    <Button
-                      variant="blue"
-                      size="sm"
-                      className="min-w-[92px] bg-blue-600 hover:bg-blue-700"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        downloadModel(model.name);
-                      }}
-                    >
-                      <Download className="h-4 w-4" />
-                      下载
-                    </Button>
-                  )}
-                  {/* Downloading - Show Cancel button */}
-                  {modelIsDownloading && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="min-w-[92px]"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        cancelDownload(model.name);
-                      }}
-                    >
-                      取消
-                    </Button>
-                  )}
-                  {/* Error - Show Retry button */}
-                  {isError && !modelIsDownloading && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="min-w-[92px]"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        downloadModel(model.name);
-                      }}
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                      重试
-                    </Button>
-                  )}
-                  {/* Corrupted - Show both Retry and Delete buttons */}
-                  {isCorrupted && !modelIsDownloading && (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          downloadModel(model.name);
-                        }}
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                        重试
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteModel(model.name);
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        删除
-                      </Button>
-                    </>
-                  )}
-                  {/* Available - Show small trash icon (only if not currently selected) */}
-                  {isAvailable && !modelIsDownloading && selectedModel !== model.name && (
-                    <button
-                      type="button"
-                      className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 transition-colors text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteModel(model.name);
-                      }}
-                      title="删除模型"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="text-sm text-muted-foreground">
-                {model.description && (
-                  <p className="mb-2">{model.description}</p>
-                )}
-                {(isError || isCorrupted) && (
-                  <p className="mb-2 text-xs text-red-600 dark:text-red-400">
-                    {isError && typeof model.status === 'object' && 'Error' in model.status
+ )}
+ onClick={() => {
+ if (isAvailable && !modelIsDownloading) {
+ onModelSelect(model.name);
+ }
+ }}
+ >
+ <div className="space-y-3">
+ <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+ <div className="min-w-0 flex-1">
+ <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+ <span className="min-w-0 break-words text-base font-semibold leading-snug text-foreground">{model.display_name || model.name}</span>
+ {isAvailable && (
+ <>
+ <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+ <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+ 已就绪
+ </span>
+ {selectedModel === model.name && (
+ <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground rounded-[2px]">
+ 当前使用
+ </span>
+ )}
+ </>
+ )}
+ {isCorrupted && (
+ <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
+ <BadgeAlert className="h-3 w-3" />
+ 文件损坏
+ </span>
+ )}
+ {isError && (
+ <span className="shrink-0 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-300">
+ 出错
+ </span>
+ )}
+ </div>
+ </div>
+ <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:ml-4 sm:w-auto sm:justify-end">
+ {/* Not Downloaded - Show Download button */}
+ {isNotDownloaded && !modelIsDownloading && (
+ <Button
+ variant="blue"
+ size="sm"
+ className="min-w-[92px] bg-primary hover:bg-primary"
+ onClick={(e) => {
+ e.stopPropagation();
+ downloadModel(model.name);
+ }}
+ >
+ <Download className="h-4 w-4" />
+ 下载
+ </Button>
+ )}
+ {/* Downloading - Show Cancel button */}
+ {modelIsDownloading && (
+ <Button
+ variant="outline"
+ size="sm"
+ className="min-w-[92px]"
+ onClick={(e) => {
+ e.stopPropagation();
+ cancelDownload(model.name);
+ }}
+ >
+ 取消
+ </Button>
+ )}
+ {/* Error - Show Retry button */}
+ {isError && !modelIsDownloading && (
+ <Button
+ variant="outline"
+ size="sm"
+ className="min-w-[92px]"
+ onClick={(e) => {
+ e.stopPropagation();
+ downloadModel(model.name);
+ }}
+ >
+ <RefreshCw className="h-4 w-4" />
+ 重试
+ </Button>
+ )}
+ {/* Corrupted - Show both Retry and Delete buttons */}
+ {isCorrupted && !modelIsDownloading && (
+ <>
+ <Button
+ variant="outline"
+ size="sm"
+ onClick={(e) => {
+ e.stopPropagation();
+ downloadModel(model.name);
+ }}
+ >
+ <RefreshCw className="h-4 w-4" />
+ 重试
+ </Button>
+ <Button
+ variant="outline"
+ size="sm"
+ onClick={(e) => {
+ e.stopPropagation();
+ deleteModel(model.name);
+ }}
+ >
+ <Trash2 className="h-4 w-4" />
+ 删除
+ </Button>
+ </>
+ )}
+ {/* Available - Show small trash icon (only if not currently selected) */}
+ {isAvailable && !modelIsDownloading && selectedModel !== model.name && (
+ <button
+ type="button"
+ className="p-2 rounded-lg border border-transparent hover:border-red-500/30 hover:bg-red-500/10 transition-colors text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
+ onClick={(e) => {
+ e.stopPropagation();
+ deleteModel(model.name);
+ }}
+ title="删除模型"
+ >
+ <Trash2 className="h-4 w-4" />
+ </button>
+ )}
+ </div>
+ </div>
+ <div className="text-sm text-muted-foreground">
+ {model.description && (
+ <p className="mb-2">{model.description}</p>
+ )}
+ {(isError || isCorrupted) && (
+ <p className="mb-2 text-xs text-red-600 dark:text-red-400">
+ {isError && typeof model.status === 'object' && 'Error' in model.status
                       ? (model.status as any).Error
                       : isCorrupted
                       ? '文件已损坏，请重试下载或删除。'
@@ -460,8 +460,8 @@ export function BuiltInModelManager({
               {modelIsDownloading && progress !== undefined && (
                 <div className="mt-3 pt-3 border-t border-border">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-sm font-medium text-blue-600 dark:text-blue-400">正在下载…</span>
-                    <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
+                    <span className="text-sm font-medium text-signal-ink">正在下载…</span>
+                    <span className="text-sm font-semibold text-signal-ink">
                       {Math.round(progress)}%
                     </span>
                   </div>
@@ -481,7 +481,7 @@ export function BuiltInModelManager({
                   </div>
                   <div className="w-full h-2 bg-secondary rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full transition-all duration-300"
+                      className="h-full bg-primary rounded-[2px] transition-all duration-300"
                       style={{ width: `${progress}%` }}
                     />
                   </div>

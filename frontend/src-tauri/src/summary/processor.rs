@@ -793,6 +793,12 @@ async fn run_cloud_chunked_fact_extraction(
     Ok((combined, num_chunks as i64, any_reasoning_stripped))
 }
 
+/// 仅当本轮归并带来至少 15% 的字符压缩时才值得继续下一轮归并，
+/// 避免模型只做同义改写却反复串行归并、白白耗时。
+fn should_continue_cloud_merge(previous_chars: usize, next_chars: usize) -> bool {
+    next_chars < previous_chars.saturating_mul(85) / 100
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn reduce_cloud_extractions(
     client: &Client,
@@ -808,8 +814,9 @@ async fn reduce_cloud_extractions(
     app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<(String, bool), String> {
-    let merge_system = build_cloud_merge_extraction_system_prompt();
+    let merge_system = Arc::new(build_cloud_merge_extraction_system_prompt());
     let merge_max_tokens = max_tokens.or(Some(6144));
+    let semaphore = Arc::new(Semaphore::new(CLOUD_CHUNK_CONCURRENCY));
     let mut any_reasoning_stripped = false;
 
     for round in 1..=2 {
@@ -849,35 +856,102 @@ async fn reduce_cloud_extractions(
             round, total_chars, total_batches
         );
 
-        let mut next_sections = Vec::with_capacity(total_batches);
+        let mut join_set: JoinSet<Result<(usize, String, bool), String>> = JoinSet::new();
         for (idx, batch) in batches.into_iter().enumerate() {
-            if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
-                return Err("Summary generation was cancelled".to_string());
-            }
+            let permit_sem = Arc::clone(&semaphore);
+            let client_owned = client.clone();
+            let provider_owned = provider.clone();
+            let model_owned = model_name.to_string();
+            let api_key_owned = api_key.to_string();
+            let system_owned = Arc::clone(&merge_system);
             let user_prompt =
                 build_cloud_merge_extraction_user_prompt(&batch, idx + 1, total_batches);
-            let completion = generate_summary(
-                client,
-                provider,
-                model_name,
-                api_key,
-                &merge_system,
-                &user_prompt,
-                ollama_endpoint,
-                custom_openai_endpoint,
-                merge_max_tokens,
-                temperature,
-                top_p,
-                app_data_dir,
-                cancellation_token,
-            )
-            .await?;
-            let cleaned = clean_llm_markdown_detailed(&completion.content);
-            any_reasoning_stripped |= completion.reasoning_stripped || cleaned.reasoning_stripped;
-            require_visible_markdown("分段合并梳理", &cleaned)?;
-            next_sections.push(cleaned.markdown);
+            let ollama_owned = ollama_endpoint.map(str::to_string);
+            let custom_endpoint_owned = custom_openai_endpoint.map(str::to_string);
+            let app_data_owned = app_data_dir.cloned();
+            let cancel_owned = cancellation_token.cloned();
+
+            join_set.spawn(async move {
+                let _permit = if let Some(ref token) = cancel_owned {
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Err("Summary generation was cancelled".to_string()),
+                        permit = permit_sem.acquire_owned() => permit.map_err(|_| "Concurrency semaphore closed".to_string())?,
+                    }
+                } else {
+                    permit_sem
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| "Concurrency semaphore closed".to_string())?
+                };
+
+                if cancel_owned.as_ref().is_some_and(CancellationToken::is_cancelled) {
+                    return Err("Summary generation was cancelled".to_string());
+                }
+                let completion = generate_summary(
+                    &client_owned,
+                    &provider_owned,
+                    &model_owned,
+                    &api_key_owned,
+                    &system_owned,
+                    &user_prompt,
+                    ollama_owned.as_deref(),
+                    custom_endpoint_owned.as_deref(),
+                    merge_max_tokens,
+                    temperature,
+                    top_p,
+                    app_data_owned.as_ref(),
+                    cancel_owned.as_ref(),
+                )
+                .await?;
+                let cleaned = clean_llm_markdown_detailed(&completion.content);
+                require_visible_markdown("分段合并梳理", &cleaned)?;
+                Ok((
+                    idx,
+                    cleaned.markdown,
+                    completion.reasoning_stripped || cleaned.reasoning_stripped,
+                ))
+            });
         }
-        sections = next_sections;
+
+        let mut ordered: Vec<Option<String>> = vec![None; total_batches];
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok(Ok((idx, markdown, stripped))) => {
+                    ordered[idx] = Some(markdown);
+                    any_reasoning_stripped |= stripped;
+                }
+                Ok(Err(err)) => {
+                    join_set.abort_all();
+                    return Err(err);
+                }
+                Err(join_err) => {
+                    join_set.abort_all();
+                    return Err(format!("分段合并并发任务异常终止：{join_err}"));
+                }
+            }
+        }
+
+        let next_sections: Vec<String> = ordered.into_iter().flatten().collect();
+        if next_sections.len() != total_batches {
+            return Err("分段合并梳理未生成完整结果".to_string());
+        }
+        let next_total_chars: usize = next_sections.iter().map(|s| s.chars().count()).sum();
+        info!(
+            "Cloud Stage-1 merge round {} finished: {} chars -> {} chars",
+            round, total_chars, next_total_chars
+        );
+        let keep_next = next_total_chars < total_chars;
+        if keep_next {
+            sections = next_sections;
+        }
+        if !should_continue_cloud_merge(total_chars, next_total_chars) {
+            info!(
+                "Cloud Stage-1 merge compression insufficient ({} -> {} chars); stopping further merge rounds",
+                total_chars, next_total_chars
+            );
+            break;
+        }
     }
 
     Ok((sections.join("
@@ -1455,6 +1529,160 @@ chunk two");
         assert!(prompt.contains("第 2/5 段"));
         assert!(prompt.contains("半导体 MES / DRB 集成"));
         assert!(prompt.contains("<transcript_segment index=\"2\" total=\"5\">"));
+    }
+
+    #[test]
+    fn cloud_merge_early_stop_only_when_compression_is_insufficient() {
+        assert!(should_continue_cloud_merge(60_000, 30_000));
+        assert!(!should_continue_cloud_merge(45_105, 45_178));
+        assert!(!should_continue_cloud_merge(60_000, 52_000));
+        assert!(!should_continue_cloud_merge(0, 0));
+    }
+
+    struct MergeMockServer {
+        endpoint: String,
+        request_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        max_active: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for MergeMockServer {
+        fn drop(&mut self) {
+            self.handle.abort();
+        }
+    }
+
+    async fn spawn_merge_mock_server(
+        respond: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> MergeMockServer {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
+            let mut buf = Vec::new();
+            let mut chunk = [0_u8; 8192];
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "connection closed before full request");
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_end = pos + 4;
+                    let headers = String::from_utf8_lossy(&buf[..headers_end]).to_string();
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= headers_end + content_length {
+                        return String::from_utf8(buf).unwrap();
+                    }
+                }
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let request_count = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let respond = Arc::new(respond);
+
+        let count_clone = Arc::clone(&request_count);
+        let max_clone = Arc::clone(&max_active);
+        let handle = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let active = Arc::clone(&active);
+                let max_clone = Arc::clone(&max_clone);
+                let count_clone = Arc::clone(&count_clone);
+                let respond = Arc::clone(&respond);
+                tokio::spawn(async move {
+                    let request = read_request(&mut stream).await;
+                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_clone.fetch_max(current, Ordering::SeqCst);
+                    count_clone.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    let content = respond(&request);
+                    let body = format!(
+                        "{{\"choices\":[{{\"message\":{{\"content\":{}}}}}]}}",
+                        serde_json::to_string(&content).unwrap()
+                    );
+                    let headers = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    stream.write_all(headers.as_bytes()).await.unwrap();
+                    stream.write_all(body.as_bytes()).await.unwrap();
+                    stream.flush().await.unwrap();
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+
+        MergeMockServer {
+            endpoint: format!("http://{address}"),
+            request_count,
+            max_active,
+            handle,
+        }
+    }
+
+    async fn run_test_merge(endpoint: &str, sections: Vec<String>) -> Result<(String, bool), String> {
+        reduce_cloud_extractions(
+            &Client::new(),
+            &LLMProvider::CustomOpenAI,
+            "test-model",
+            "",
+            sections,
+            None,
+            Some(endpoint),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn cloud_merge_runs_concurrently_and_skips_further_rounds_without_compression() {
+        use std::sync::atomic::Ordering;
+
+        let server = spawn_merge_mock_server(|_| "乙".repeat(17_000)).await;
+        let sections: Vec<String> = (0..4).map(|i| format!("{}{}", i, "甲".repeat(16_999))).collect();
+
+        let (merged, _) = run_test_merge(&server.endpoint, sections.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            server.request_count.load(Ordering::SeqCst),
+            4,
+            "unproductive merge must not start another round"
+        );
+        let max_active = server.max_active.load(Ordering::SeqCst);
+        assert!(max_active >= 2, "merge batches should run concurrently, max_active={max_active}");
+        assert!(max_active <= CLOUD_CHUNK_CONCURRENCY, "semaphore cap exceeded: {max_active}");
+        assert_eq!(merged, sections.join("\n\n---\n\n"));
+    }
+
+    #[tokio::test]
+    async fn cloud_merge_continues_next_round_only_after_real_reduction() {
+        use std::sync::atomic::Ordering;
+
+        let server = spawn_merge_mock_server(|_| "乙".repeat(8_000)).await;
+        let sections: Vec<String> = (0..4).map(|_| "甲".repeat(17_000)).collect();
+
+        let (merged, _) = run_test_merge(&server.endpoint, sections).await.unwrap();
+
+        // 第一轮 4 批 68000 -> 32000 字（>24000 但已显著缩小），第二轮 2 批 32000 -> 16000 字后结束。
+        assert_eq!(server.request_count.load(Ordering::SeqCst), 6);
+        assert_eq!(merged, vec!["乙".repeat(8_000); 2].join("\n\n---\n\n"));
     }
 
 }

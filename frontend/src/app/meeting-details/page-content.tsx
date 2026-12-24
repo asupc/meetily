@@ -299,27 +299,29 @@ export default function PageContent({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
-      className="flex flex-col h-screen min-w-0 bg-background"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.2, ease: 'easeOut' }}
+      className="flex flex-col h-full min-w-0 bg-background overflow-hidden"
     >
+      <div className="shrink-0 px-3 pt-3">
       <AudioPlayer
         ref={audioPlayerRef}
         meetingId={meeting.id}
         rightSlot={
-          <div className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-muted/80 border border-border">
+          <div className="hidden md:flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleToggleTranscriptPane}
               aria-pressed={showTranscriptPane}
               title={showTranscriptPane ? '隐藏转录面板' : '显示转录面板'}
-              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
+              className={`hw-key inline-flex items-center gap-2 h-8 px-2.5 text-xs font-medium ${
                 showTranscriptPane
-                  ? 'bg-card text-foreground shadow-xs border border-border'
-                  : 'text-muted-foreground hover:text-foreground border border-transparent'
+                  ? '!border-primary/50 text-foreground'
+                  : 'text-muted-foreground'
               }`}
             >
+              <span className={`hw-led !w-1.5 !h-1.5 ${showTranscriptPane ? 'bg-primary' : 'bg-border'}`} />
               <FileText className="w-3.5 h-3.5" />
               <span>转录</span>
             </button>
@@ -328,18 +330,20 @@ export default function PageContent({
               onClick={handleToggleSummaryPane}
               aria-pressed={showSummaryPane}
               title={showSummaryPane ? '隐藏摘要面板' : '显示摘要面板'}
-              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
+              className={`hw-key inline-flex items-center gap-2 h-8 px-2.5 text-xs font-medium ${
                 showSummaryPane
-                  ? 'bg-card text-foreground shadow-xs border border-border'
-                  : 'text-muted-foreground hover:text-foreground border border-transparent'
+                  ? '!border-primary/50 text-foreground'
+                  : 'text-muted-foreground'
               }`}
             >
+              <span className={`hw-led !w-1.5 !h-1.5 ${showSummaryPane ? 'bg-primary' : 'bg-border'}`} />
               <Sparkles className="w-3.5 h-3.5" />
               <span>AI 摘要</span>
             </button>
           </div>
         }
       />
+      </div>
       <div className="flex flex-1 min-w-0 overflow-hidden">
         <MeetingDetailsSplitView
           activeTab={activeTab}

@@ -235,7 +235,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   return (
     <div className="space-y-6">
       {/* Auto Summary & Default Template Card */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-start gap-3.5 mb-5">
           <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
             <Sparkles className="w-4 h-4" />
@@ -323,10 +323,10 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       </div>
 
       {/* Summary Templates Library & Framework Management Card */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-5">
           <div className="flex items-start gap-3.5">
-            <div className="w-9 h-9 rounded-lg bg-purple-500/15 border border-purple-500/25 flex items-center justify-center text-purple-600 dark:text-purple-400 shrink-0 mt-0.5">
+            <div className="w-9 h-9 rounded-lg bg-primary/10 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
               <FileText className="w-4 h-4" />
             </div>
             <div>
@@ -341,7 +341,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
             type="button"
             size="sm"
             onClick={() => openTemplateManager(null, 'create')}
-            className="h-8 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white gap-1.5 shrink-0 self-start"
+            className="h-8 px-3 text-xs bg-primary hover:bg-primary text-primary-foreground gap-1.5 shrink-0 self-start"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>新建自定义模板</span>
@@ -364,7 +364,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
                   key={template.id}
                   className={`rounded-lg border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
                     isDefault
-                      ? 'border-blue-500/50 bg-blue-500/5'
+                      ? 'border-primary/30 bg-primary/5'
                       : 'border-border bg-muted/25 hover:border-foreground/25'
                   }`}
                 >
@@ -380,7 +380,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
                           </span>
                         )}
                         {isCustomOnly ? (
-                          <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-purple-700 dark:text-purple-300">
+                          <span className="rounded-[2px] bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-signal-ink">
                             自定义
                           </span>
                         ) : isModifiedBuiltin ? (
@@ -455,9 +455,9 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
 
       <DiarizationModelSettings />
 
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-start gap-3.5 mb-5">
-          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
             <Bot className="w-4 h-4" />
           </div>
           <div>

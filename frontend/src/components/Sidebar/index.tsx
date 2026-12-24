@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { ChevronDown, ChevronRight, File, Settings, PanelLeftClose, PanelLeftOpen, Calendar, Home, Trash2, Mic, Square, Plus, Pencil, NotebookPen, SearchIcon, X, Upload, Moon, Sun } from 'lucide-react';
+import { ChevronDown, ChevronRight, Settings, PanelLeftClose, PanelLeftOpen, Home, Trash2, Mic, Square, Plus, Pencil, NotebookPen, SearchIcon, X, Upload, Moon, Sun, Disc, Layers } from 'lucide-react';
 import { useThemePreference } from '@/hooks/useSystemTheme';
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
@@ -29,6 +29,8 @@ import { MessageToast } from '../MessageToast';
 import Logo from '../Logo';
 import { ComplianceNotification } from '../ComplianceNotification';
 import { Input } from '../ui/input';
+import { Button } from '../ui/button';
+import { ThemeSwitcher } from '../ThemeSwitcher';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../ui/input-group';
 
 interface SidebarItem {
@@ -63,6 +65,10 @@ const Sidebar: React.FC = () => {
   const { openImportDialog } = useImportDialog();
   const { betaFeatures } = useConfig();
   const { resolvedTheme, toggleTheme } = useThemePreference();
+  const [themeIconDark, setThemeIconDark] = useState(false);
+  useEffect(() => {
+    setThemeIconDark(resolvedTheme === 'dark');
+  }, [resolvedTheme]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['meetings']));
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showModelSettings, setShowModelSettings] = useState(false);
@@ -443,15 +449,17 @@ const Sidebar: React.FC = () => {
     return (
       <TooltipProvider>
         <div className="flex flex-col items-center h-full py-3 justify-between">
-          <div className="flex flex-col items-center gap-2.5">
-            <Logo isCollapsed={isCollapsed} doodlePath={doodlePath} doodleDate={doodleDate} />
+          <div className="flex flex-col items-center gap-2">
+            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-[4px] bg-[#16181b]">
+              <Logo isCollapsed={isCollapsed} doodlePath={doodlePath} doodleDate={doodleDate} />
+            </div>
 
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
                   onClick={toggleCollapse}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                  className="hw-key w-9 h-9 flex items-center justify-center text-muted-foreground hover:text-foreground"
                   aria-label="展开侧边栏"
                 >
                   <PanelLeftOpen className="w-4 h-4" />
@@ -462,7 +470,7 @@ const Sidebar: React.FC = () => {
               </TooltipContent>
             </Tooltip>
 
-            <div className="w-6 h-px bg-border my-0.5" />
+            <div className="w-6 h-px bg-border my-1" />
 
             <Tooltip>
               <TooltipTrigger asChild>
@@ -470,10 +478,10 @@ const Sidebar: React.FC = () => {
                   type="button"
                   onClick={handleRecordingToggle}
                   disabled={isRecording}
-                  className={`w-9 h-9 flex items-center justify-center rounded-lg text-white transition-colors shadow-sm ${
+                  className={`w-10 h-10 flex items-center justify-center rounded-[3px] font-semibold transition-all ${
                     isRecording
-                      ? 'bg-red-500 animate-rec-pulse cursor-not-allowed'
-                      : 'bg-blue-600 hover:bg-blue-700'
+                      ? 'bg-destructive text-destructive-foreground cursor-not-allowed animate-rec-pulse'
+                      : 'bg-primary text-primary-foreground shadow-[0_2px_0_var(--key-primary-edge)] hover:bg-primary/90 active:translate-y-[2px] active:shadow-none'
                   }`}
                 >
                   {isRecording ? (
@@ -494,7 +502,7 @@ const Sidebar: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openImportDialog()}
-                    className="w-9 h-9 rounded-lg flex items-center justify-center bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                    className="hw-key w-9 h-9 flex items-center justify-center text-muted-foreground hover:text-foreground"
                   >
                     <Upload className="w-4 h-4" />
                   </button>
@@ -510,9 +518,10 @@ const Sidebar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => router.push('/')}
-                  className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                  aria-label="首页"
+                  className={`w-9 h-9 rounded-[3px] flex items-center justify-center transition-colors ${
                     isHomePage
-                      ? 'bg-card border border-border text-foreground shadow-xs'
+                      ? 'bg-primary/12 text-primary shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.35)]'
                       : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                   }`}
                 >
@@ -532,13 +541,14 @@ const Sidebar: React.FC = () => {
                     if (isCollapsed) toggleCollapse();
                     toggleFolder('meetings');
                   }}
-                  className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                  aria-label="会议笔记"
+                  className={`w-9 h-9 rounded-[3px] flex items-center justify-center transition-colors ${
                     isMeetingPage
-                      ? 'bg-card border border-border text-foreground shadow-xs'
+                      ? 'bg-primary/12 text-primary shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.35)]'
                       : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                   }`}
                 >
-                  <NotebookPen className="w-4 h-4" />
+                  <Layers className="w-4 h-4" />
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">
@@ -553,10 +563,10 @@ const Sidebar: React.FC = () => {
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                  className="w-9 h-9 rounded-[3px] flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
                   aria-label="切换浅色/深色主题"
                 >
-                  {resolvedTheme === 'dark' ? (
+                  {themeIconDark ? (
                     <Sun className="w-4 h-4" />
                   ) : (
                     <Moon className="w-4 h-4" />
@@ -573,9 +583,10 @@ const Sidebar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => router.push('/settings')}
-                  className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                  aria-label="设置"
+                  className={`w-9 h-9 rounded-[3px] flex items-center justify-center transition-colors ${
                     isSettingsPage
-                      ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
+                      ? 'bg-primary/12 text-primary shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.35)]'
                       : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                   }`}
                 >
@@ -612,15 +623,15 @@ const Sidebar: React.FC = () => {
     return (
       <div key={item.id}>
         <div
-          className={`flex items-center transition-all duration-150 group ${
+          className={`flex items-center transition-all duration-100 group ${
             item.type === 'folder' && depth === 0
-              ? 'px-2.5 py-1.5 text-xs font-medium text-muted-foreground mt-2 rounded-lg'
-              : `px-2.5 py-2 my-0.5 rounded-lg text-xs border cursor-pointer ${
+              ? 'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground mt-2'
+              : `px-2.5 py-2 my-[3px] mx-1 rounded-[3px] text-xs border cursor-pointer ${
                   isActive
-                    ? 'bg-card border-border text-foreground font-medium shadow-xs'
+                    ? 'bg-card border-border text-foreground font-medium shadow-[inset_3px_0_0_hsl(var(--primary)),0_1px_0_rgba(0,0,0,0.04)]'
                     : hasTranscriptMatch
-                      ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200/70 dark:border-amber-900/50 text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'
+                      ? 'bg-primary/[0.07] border-primary/25 text-foreground'
+                      : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-accent/80'
                 }`
           }`}
           onClick={() => {
@@ -636,8 +647,8 @@ const Sidebar: React.FC = () => {
         >
           {item.type === 'folder' ? (
             <>
-              <Calendar className="w-3.5 h-3.5 mr-1.5" />
-              <span className="tracking-wide">{item.title}</span>
+              <Layers className="w-3 h-3 mr-1.5" />
+              <span>{item.title}</span>
               <div className="ml-auto">
                 {isExpanded ? (
                   <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
@@ -646,33 +657,33 @@ const Sidebar: React.FC = () => {
                 )}
               </div>
               {searchQuery && item.id === 'meetings' && isSearching && (
-                <span className="ml-2 text-[11px] text-blue-500 animate-pulse">搜索中…</span>
+                <span className="ml-2 text-[10px] font-mono text-primary animate-pulse">搜索中…</span>
               )}
             </>
           ) : (
             <div className="flex flex-col w-full min-w-0">
               <div className="flex items-center w-full gap-2 min-w-0">
                 {isMeetingItem ? (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                      isActive ? 'bg-blue-600 dark:bg-blue-400' : 'bg-muted-foreground/40'
+                  <Disc
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isActive ? 'text-primary' : 'text-muted-foreground/50'
                     }`}
                   />
                 ) : (
-                  <div className="flex-shrink-0 flex items-center justify-center w-5 h-5 rounded-md bg-blue-500/12">
-                    <Plus className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                  <div className="flex-shrink-0 flex items-center justify-center w-4 h-4 rounded-[2px] bg-primary text-primary-foreground">
+                    <Plus className="w-3 h-3" />
                   </div>
                 )}
                 <span className="flex-1 truncate leading-snug">{item.title}</span>
                 {isMeetingItem && (
-                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 shrink-0">
+                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-100 shrink-0">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleEditStart(item.id, item.title);
                       }}
-                      className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent flex-shrink-0"
+                      className="p-1 rounded-[2px] text-muted-foreground hover:text-foreground hover:bg-accent flex-shrink-0"
                       aria-label="编辑会议标题"
                     >
                       <Pencil className="w-3 h-3" />
@@ -683,7 +694,7 @@ const Sidebar: React.FC = () => {
                         e.stopPropagation();
                         setDeleteModalState({ isOpen: true, itemId: item.id });
                       }}
-                      className="p-1 rounded-md text-muted-foreground hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 flex-shrink-0"
+                      className="p-1 rounded-[2px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 flex-shrink-0"
                       aria-label="删除会议"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -694,8 +705,8 @@ const Sidebar: React.FC = () => {
 
               {/* Show transcript match snippet if available */}
               {hasTranscriptMatch && (
-                <div className="mt-1.5 ml-3.5 text-[11px] text-muted-foreground bg-amber-50/90 dark:bg-amber-950/40 px-2 py-1 rounded-md border border-amber-200/70 dark:border-amber-900/60 line-clamp-2">
-                  <span className="font-medium text-amber-700 dark:text-amber-400">匹配：</span> {matchingResult.matchContext}
+                <div className="mt-1.5 ml-5 text-[11px] text-muted-foreground bg-muted/80 px-2 py-1 rounded-[2px] border-l-2 border-primary line-clamp-2">
+                  <span className="font-medium text-foreground">匹配：</span> {matchingResult.matchContext}
                 </div>
               )}
             </div>
@@ -714,57 +725,55 @@ const Sidebar: React.FC = () => {
   const isSettingsPage = pathname === '/settings';
 
   return (
-    <div className="fixed top-0 left-0 h-screen z-40">
+    <div className="relative h-screen z-40 shrink-0">
       <div
-        className={`h-screen bg-sidebar border-r border-border flex flex-col transition-all duration-300 ${
-          isCollapsed ? 'w-16' : 'w-64'
-        }`}
-      >
-        {/* Collapsed Mode */}
-        {isCollapsed ? (
-          renderCollapsedIcons()
-        ) : (
-          <>
-            {/* Brand Header */}
-            <div className="h-14 px-3.5 flex items-center justify-between border-b border-border shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-sm shrink-0">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4 10v4" />
-                    <path d="M8 6v12" />
-                    <path d="M12 3v18" />
-                    <path d="M16 7v10" />
-                    <path d="M20 10v4" />
-                  </svg>
-                </div>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Logo isCollapsed={isCollapsed} />
-                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 shrink-0">
-                    本地优先
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={toggleCollapse}
-                title="折叠侧边栏"
-                aria-label="折叠侧边栏"
-                className="w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors shrink-0"
-              >
-                <PanelLeftClose className="w-4 h-4" />
-              </button>
-            </div>
+        className={`h-screen bg-sidebar border-r border-border flex flex-col transition-[width] duration-200 ${
+          isCollapsed ? 'w-[60px]' : 'w-[256px]'
+ }`}
+ >
+ {/* Collapsed Mode */}
+ {isCollapsed ? (
+ renderCollapsedIcons()
+ ) : (
+ <>
+ {/* Brand Nameplate */}
+ <div className="px-3 pt-3 pb-2.5 shrink-0">
+ <div className="rounded-[4px] bg-[#16181b] text-[#f5f4f0] px-2.5 py-2.5 flex items-center justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.25)]">
+ <div className="flex items-center gap-2.5 min-w-0">
+ <div className="w-7 h-7 rounded-[3px] bg-primary flex items-center justify-center gap-[2px] px-[5px] shrink-0 shadow-[inset_0_-2px_0_rgba(0,0,0,0.2)]">
+ <span className="w-[2px] h-2 bg-[#16181b]" />
+ <span className="w-[2px] h-3.5 bg-[#16181b]" />
+ <span className="w-[2px] h-4 bg-[#16181b]" />
+ <span className="w-[2px] h-2.5 bg-[#16181b]" />
+ <span className="w-[2px] h-1.5 bg-[#16181b]" />
+ </div>
+ <div className="min-w-0">
+ <div className="font-display text-[13px] font-bold tracking-[0.14em] leading-none">MEETILY</div>
+ <div className="font-mono text-[9px] tracking-[0.12em] text-[#9da0a8] mt-1">本地优先 · LOCAL</div>
+ </div>
+ </div>
+ <button
+ type="button"
+ onClick={toggleCollapse}
+ title="折叠侧边栏"
+ aria-label="折叠侧边栏"
+ className="w-7 h-7 rounded-[3px] flex items-center justify-center text-[#9da0a8] hover:bg-white/10 transition-colors shrink-0"
+ >
+ <PanelLeftClose className="w-4 h-4" />
+ </button>
+ </div>
+ </div>
 
-            {/* Primary Actions */}
-            <div className="p-3 space-y-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleRecordingToggle}
-                disabled={isRecording}
-                className={`w-full h-9 px-3 rounded-lg text-xs font-medium text-white flex items-center justify-center gap-2 shadow-sm transition-colors ${
-                  isRecording
-                    ? 'bg-red-500 animate-rec-pulse cursor-not-allowed'
-                    : 'bg-blue-600 hover:bg-blue-700'
+ {/* Primary Actions */}
+ <div className="px-3 pt-1 pb-2.5 space-y-2 shrink-0">
+ <button
+ type="button"
+ onClick={handleRecordingToggle}
+ disabled={isRecording}
+ className={`w-full h-10 px-3 rounded-[3px] text-[13px] font-semibold flex items-center gap-2.5 transition-all ${
+ isRecording
+ ? 'bg-destructive text-destructive-foreground cursor-not-allowed animate-rec-pulse'
+                    : 'bg-primary text-primary-foreground border border-primary shadow-[0_2px_0_var(--key-primary-edge)] hover:bg-primary/90 active:translate-y-[2px] active:shadow-none'
                 }`}
               >
                 {isRecording ? (
@@ -774,8 +783,11 @@ const Sidebar: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    <Mic className="w-3.5 h-3.5" />
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#16181b]/90 text-primary">
+                      <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                    </span>
                     <span>开始录音</span>
+                    <span className="ml-auto font-mono text-[10px] font-semibold tracking-widest opacity-75">REC</span>
                   </>
                 )}
               </button>
@@ -784,7 +796,7 @@ const Sidebar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openImportDialog()}
-                  className="w-full h-8 px-2.5 rounded-lg bg-card border border-border hover:bg-accent text-xs font-medium text-muted-foreground hover:text-foreground flex items-center justify-center gap-1.5 transition-colors"
+                  className="hw-key w-full h-8 px-2.5 text-xs font-medium flex items-center justify-center gap-1.5 text-muted-foreground hover:text-foreground"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>导入音频</span>
@@ -793,8 +805,8 @@ const Sidebar: React.FC = () => {
             </div>
 
             {/* Search */}
-            <div className="px-3 pb-2 shrink-0">
-              <InputGroup className="bg-card rounded-lg border-border h-8">
+            <div className="px-3 pb-2.5 shrink-0">
+              <InputGroup className="rounded-[3px] h-8">
                 <InputGroupInput
                   placeholder="搜索会议或转录内容…"
                   value={searchQuery}
@@ -814,15 +826,22 @@ const Sidebar: React.FC = () => {
               </InputGroup>
             </div>
 
-            {/* Main Navigation & Meeting List */}
-            <div className="flex-1 flex flex-col min-h-0 px-2">
+            {/* Main Navigation & Meeting Tape Library */}
+            <div className="flex-1 flex flex-col min-h-0 px-2 pt-1 border-t border-border/70">
+              <div className="px-1 pt-2.5 pb-1.5 flex items-center justify-between shrink-0">
+                <span className="hw-label">片库 · Tapes</span>
+                <span className="font-mono text-[10px] text-muted-foreground/70 tabular-nums">
+                  {String(meetings.length).padStart(2, '0')}
+                </span>
+              </div>
+
               <button
                 type="button"
                 onClick={() => router.push('/')}
-                className={`flex items-center gap-2 px-2.5 h-8 rounded-lg text-xs font-medium border transition-colors shrink-0 mb-1.5 ${
+                className={`flex items-center gap-2 px-2.5 h-8 rounded-[3px] text-xs font-medium border transition-colors shrink-0 mb-1 ${
                   isHomePage
-                    ? 'bg-card border-border text-foreground shadow-xs'
-                    : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'
+                    ? 'bg-card border-border text-foreground shadow-[inset_3px_0_0_hsl(var(--primary))]'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-accent/80'
                 }`}
               >
                 <Home className="w-3.5 h-3.5 shrink-0" />
@@ -833,10 +852,10 @@ const Sidebar: React.FC = () => {
               <div className="flex-shrink-0">
                 {filteredSidebarItems.filter(item => item.type === 'folder').map(item => (
                   <div key={item.id} className="flex items-center px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground tracking-wide">
-                    <NotebookPen className="w-3.5 h-3.5 mr-1.5" />
+                    <NotebookPen className="w-3 h-3 mr-1.5" />
                     <span>{item.title}</span>
                     {searchQuery && item.id === 'meetings' && isSearching && (
-                      <span className="ml-auto text-[11px] text-blue-500 animate-pulse">搜索中…</span>
+                      <span className="ml-auto font-mono text-[10px] text-primary animate-pulse">搜索中…</span>
                     )}
                   </div>
                 ))}
@@ -854,41 +873,29 @@ const Sidebar: React.FC = () => {
               </div>
             </div>
 
-            {/* Bottom Utility Dock */}
-            <div className="p-2.5 border-t border-border shrink-0 space-y-1.5">
-              <div className="px-2.5 py-1.5 rounded-lg bg-muted/80 border border-border/70 flex items-center justify-between text-[11px]">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                  <span className="text-muted-foreground truncate">本地引擎 · 就绪</span>
+            {/* Bottom Rack Utility */}
+            <div className="p-2.5 border-t border-border shrink-0 space-y-2">
+              <div className="px-2.5 py-1.5 rounded-[3px] bg-muted/80 border border-border flex items-center justify-between">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="hw-led bg-emerald-500 shadow-[0_0_5px_rgba(16,185,129,0.6)]" />
+                  <span className="text-[11px] text-muted-foreground truncate">本地引擎 · 就绪</span>
                 </div>
                 <span className="text-muted-foreground/80 font-mono text-[10px]">v0.5.0</span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
                   onClick={() => router.push('/settings')}
-                  className={`flex-1 h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${
+                  className={`flex-1 h-8 px-2.5 rounded-[3px] text-xs font-medium flex items-center gap-2 transition-colors ${
                     isSettingsPage
-                      ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'
+                      ? 'bg-primary/12 text-primary shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.35)]'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-accent/80'
                   }`}
                 >
-                  <Settings className="w-4 h-4 shrink-0" />
+                  <Settings className="w-3.5 h-3.5 shrink-0" />
                   <span>设置</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  title={resolvedTheme === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
-                  aria-label="切换浅色/深色主题"
-                  className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-black/[0.04] dark:hover:bg-white/[0.04] flex items-center justify-center transition-colors shrink-0"
-                >
-                  {resolvedTheme === 'dark' ? (
-                    <Sun className="w-4 h-4" />
-                  ) : (
-                    <Moon className="w-4 h-4" />
-                  )}
-                </button>
+                <ThemeSwitcher />
               </div>
             </div>
           </>
@@ -912,13 +919,14 @@ const Sidebar: React.FC = () => {
             <DialogTitle>编辑会议标题</DialogTitle>
           </VisuallyHidden>
           <div className="py-4">
-            <h3 className="text-lg font-semibold mb-4">编辑会议标题</h3>
+            <div className="hw-label mb-2">Label · 标签重命名</div>
+            <h3 className="font-display text-lg font-semibold mb-4">编辑会议标题</h3>
             <div className="space-y-4">
               <div>
-                <label htmlFor="meeting-title" className="block text-sm font-medium text-foreground mb-2">
+                <label htmlFor="meeting-title" className="block text-xs font-medium text-foreground mb-2">
                   会议标题
                 </label>
-                <input
+                <Input
                   id="meeting-title"
                   type="text"
                   value={editingTitle}
@@ -930,7 +938,6 @@ const Sidebar: React.FC = () => {
                       handleEditCancel();
                     }
                   }}
-                  className="w-full px-3 py-2 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   placeholder="输入会议标题"
                   autoFocus
                 />
@@ -938,18 +945,12 @@ const Sidebar: React.FC = () => {
             </div>
           </div>
           <DialogFooter>
-            <button
-              onClick={handleEditCancel}
-              className="px-4 py-2 text-sm font-medium text-foreground bg-muted hover:bg-accent rounded-md transition-colors"
-            >
+            <Button variant="outline" onClick={handleEditCancel}>
               取消
-            </button>
-            <button
-              onClick={handleEditConfirm}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
-            >
+            </Button>
+            <Button onClick={handleEditConfirm}>
               保存
-            </button>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

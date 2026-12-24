@@ -230,10 +230,10 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     return (
         <div className="space-y-6">
             {/* Engine Selector Card */}
-            <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+            <div className="hw-panel p-5">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
                     <div className="flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+                        <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
                             <Cpu className="w-4 h-4" />
                         </div>
                         <div>
@@ -245,7 +245,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     </div>
 
                     {uiProvider === 'qwen_asr' ? (
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-blue-700 dark:text-blue-300 shrink-0">
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 border border-primary/25 text-xs font-medium text-signal-ink shrink-0">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                             <span>
                                 当前生效：本地 {activeQwenModelShort}
@@ -254,7 +254,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         </div>
                     ) : (
                         transcriptModelConfig.provider === 'localWhisper' && transcriptModelConfig.model && (
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-blue-700 dark:text-blue-300 shrink-0">
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 border border-primary/25 text-xs font-medium text-signal-ink shrink-0">
                                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                                 <span>
                                     当前生效：{PROVIDER_DISPLAY_NAMES[transcriptModelConfig.provider]} · {transcriptModelConfig.model}
@@ -401,10 +401,10 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
             </div>
 
             {/* Default Transcription Language Card */}
-            <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+            <div className="hw-panel p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+                        <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
                             <Globe className="w-4 h-4" />
                         </div>
                         <div>
@@ -442,10 +442,10 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
             </div>
 
             {/* Industry Terminology & LLM Proofreading Card */}
-            <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+            <div className="hw-panel p-5">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
                     <div className="flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-purple-500/15 border border-purple-500/25 flex items-center justify-center text-purple-600 dark:text-purple-400 shrink-0 mt-0.5">
+                        <div className="w-9 h-9 rounded-lg bg-primary/10 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
                             <Sparkles className="w-4 h-4" />
                         </div>
                         <div>

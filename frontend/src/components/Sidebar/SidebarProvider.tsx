@@ -80,7 +80,7 @@ export const useSidebar = () => {
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ 新建会议' });
   const SIDEBAR_COLLAPSED_STORAGE_KEY = 'meetily.sidebar.collapsed.v1';
-  const [isCollapsed, setIsCollapsed] = useState(true);
+  const [isCollapsed, setIsCollapsed] = useState(false);
 
   useEffect(() => {
     try {
@@ -269,7 +269,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   ) => {
     stopSummaryPolling(meetingId);
     let pollCount = 0;
-    const maxPolls = 200;
+    // 按真实经过时间而非轮询次数判断超时，避免慢请求或长会议两阶段流程被误判超时。
+    const timeoutMs = 30 * 60 * 1000;
+    const deadlineMs = Date.now() + timeoutMs;
     const poll = async () => {
       const entry = summaryPollsRef.current.get(meetingId);
       if (!entry || entry.processId !== processId || entry.inFlight) {
@@ -278,7 +280,12 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       entry.inFlight = true;
       try {
         pollCount += 1;
-        if (pollCount >= maxPolls) {
+        if (Date.now() >= deadlineMs) {
+          // 超时先取消后端任务并清理 DB 中的 pending 状态，避免前端报错后后台继续空跑。
+          await invoke('api_cancel_summary', { meetingId, processId }).catch(() => {});
+          if (summaryPollsRef.current.get(meetingId) !== entry) {
+            return;
+          }
           await onUpdate({
             status: 'error',
             meetingName: null,
@@ -286,7 +293,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             start: processId,
             end: null,
             data: null,
-            error: '摘要生成超过 15 分钟仍未完成。请重试或检查模型配置。',
+            error: '摘要生成超过 30 分钟仍未完成，已停止本次任务。请重试或检查模型配置。',
           });
           if (summaryPollsRef.current.get(meetingId) === entry) {
             stopSummaryPolling(meetingId, processId);

@@ -648,12 +648,12 @@ export function RetranscribeDialog({
           <DialogTitle className="flex items-center gap-2">
             {phase === 'proofreading' ? (
               <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+                <Loader2 className="h-5 w-5 animate-spin text-signal-ink" />
                 正在自动进行行业术语校对…
               </>
             ) : phase === 'transcribing' ? (
               <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+                <Loader2 className="h-5 w-5 animate-spin text-signal-ink" />
                 {isCancelling
                   ? '正在取消转录…'
                   : hasExistingTranscripts
@@ -667,7 +667,7 @@ export function RetranscribeDialog({
               </>
             ) : (
               <>
-                <RefreshCw className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                <RefreshCw className="h-5 w-5 text-signal-ink" />
                 {hasExistingTranscripts ? '重新转录会议' : '使用模型转录录音'}
               </>
             )}
@@ -724,7 +724,7 @@ export function RetranscribeDialog({
                   onClick={() => setAsrBackend('builtin')}
                   className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                     asrBackend === 'builtin'
-                      ? 'border-blue-500 bg-blue-500/10 text-foreground'
+                      ? 'border-primary bg-primary/10 text-foreground'
                       : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
                   }`}
                 >
@@ -736,7 +736,7 @@ export function RetranscribeDialog({
                   onClick={() => setAsrBackend('qwen_asr')}
                   className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                     asrBackend === 'qwen_asr'
-                      ? 'border-blue-500 bg-blue-500/10 text-foreground'
+                      ? 'border-primary bg-primary/10 text-foreground'
                       : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
                   }`}
                 >
@@ -752,7 +752,7 @@ export function RetranscribeDialog({
                       value={qwenAsrEndpoint}
                       onChange={(e) => setQwenAsrEndpoint(e.target.value)}
                       placeholder={DEFAULT_QWEN_ASR_ENDPOINT}
-                      className="flex-1 h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="flex-1 h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                     <Button
                       type="button"
@@ -789,35 +789,35 @@ export function RetranscribeDialog({
                     <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
                       <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                       <span>{qwenManagerStatus.status_message || '正在后台初始化或下载模型…'}</span>
-                    </p>
-                  ) : qwenManagerStatus?.venv_ready ? (
-                    <div className="space-y-2">
-                      <p className="text-xs text-amber-700 dark:text-amber-400">
-                        内置 Qwen3-ASR 服务未运行，点击下方即可一键启动。
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-7 text-xs bg-blue-600 hover:bg-blue-700 text-white"
-                          onClick={() => void handleStartQwenServer()}
-                          disabled={startingQwenServer}
-                        >
-                          {startingQwenServer ? (
-                            <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                          ) : (
-                            <Play className="h-3.5 w-3.5 mr-1" />
-                          )}
-                          立即启动服务
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => {
-                            onOpenChange(false);
-                            router.push('/settings?tab=Transcriptionmodels');
+ </p>
+ ) : qwenManagerStatus?.venv_ready ? (
+ <div className="space-y-2">
+ <p className="text-xs text-amber-700 dark:text-amber-400">
+ 内置 Qwen3-ASR 服务未运行，点击下方即可一键启动。
+ </p>
+ <div className="flex flex-wrap items-center gap-2">
+ <Button
+ type="button"
+ size="sm"
+ className="h-7 text-xs bg-primary hover:bg-primary/90 text-primary-foreground"
+ onClick={() => void handleStartQwenServer()}
+ disabled={startingQwenServer}
+ >
+ {startingQwenServer ? (
+ <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+ ) : (
+ <Play className="h-3.5 w-3.5 mr-1" />
+ )}
+ 立即启动服务
+ </Button>
+ <Button
+ type="button"
+ variant="outline"
+ size="sm"
+ className="h-7 text-xs"
+ onClick={() => {
+ onOpenChange(false);
+ router.push('/settings?tab=Transcriptionmodels');
                           }}
                         >
                           <Settings className="h-3.5 w-3.5 mr-1" />
@@ -921,7 +921,7 @@ export function RetranscribeDialog({
           {!isProcessing && !error && (asrBackend === 'qwen_asr' || availableModels.length > 0) && (
             <div className="pt-2 border-t border-border space-y-2.5">
               {meetingContextPrompt && (
-                <div className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-1.5 text-xs text-blue-700 dark:text-blue-300">
+                <div className="rounded-md border border-primary/25 bg-primary/10 px-2.5 py-1.5 text-xs text-signal-ink">
                   {asrBackend === 'qwen_asr' ? '已关联本次会议录入的主题、背景与行业词表，将直接注入 Qwen3-ASR 声学解码上下文。' : '已关联本次会议录入的主题与背景信息，将一并用于术语校对。'}
                 </div>
               )}
@@ -935,7 +935,7 @@ export function RetranscribeDialog({
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                    <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    <FileText className="h-3.5 w-3.5 text-signal-ink" />
                     <span>转录（+校准）完成后自动生成摘要</span>
                   </div>
                   <p className="text-xs text-muted-foreground">
@@ -955,7 +955,7 @@ export function RetranscribeDialog({
               <div className="relative">
                 <div className="w-full bg-border rounded-full h-3 overflow-hidden">
                   <div
-                    className="bg-blue-600 h-3 rounded-full transition-all duration-300 ease-out"
+                    className="bg-primary h-3 rounded-full transition-all duration-300 ease-out"
                     style={{ width: `${Math.min(progress.progress_percentage, 100)}%` }}
                   />
                 </div>
@@ -985,7 +985,7 @@ export function RetranscribeDialog({
               </Button>
               <Button
                 onClick={handleStartRetranscription}
-                className="bg-blue-600 hover:bg-blue-700"
+                className="bg-primary hover:bg-primary"
                 disabled={!meetingFolderPath || Boolean(busyOtherJob) || (asrBackend === 'builtin' ? (loadingModels || !selectedModelDetails) : (!qwenAsrEndpoint.trim() || checkingQwenAsr || startingQwenServer))}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />

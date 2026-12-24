@@ -423,7 +423,7 @@ export function SummaryTemplateManagerDialog({
       <DialogContent className="sm:max-w-[940px] p-0 gap-0 overflow-hidden">
         <DialogHeader className="px-5 pt-5 pb-3 border-b border-border space-y-1">
           <DialogTitle className="flex items-center gap-2 text-base">
-            <FileText className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <FileText className="h-4 w-4 text-signal-ink" />
             <span>摘要模板预览与管理</span>
           </DialogTitle>
           <DialogDescription className="text-xs">
@@ -439,7 +439,7 @@ export function SummaryTemplateManagerDialog({
                 type="button"
                 size="sm"
                 onClick={handleStartCreateNew}
-                className="w-full h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+                className="w-full h-8 text-xs bg-primary hover:bg-primary text-primary-foreground gap-1.5"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>新建自定义模板</span>
@@ -455,12 +455,12 @@ export function SummaryTemplateManagerDialog({
               ) : (
                 <>
                   {isCreatingNew && (
-                    <div className="shrink-0 md:shrink rounded-md border border-blue-500/60 bg-blue-500/12 px-2.5 py-2 text-left">
+                    <div className="shrink-0 md:shrink rounded-md border border-primary/30 bg-primary/12 px-2.5 py-2 text-left">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="text-xs font-medium text-foreground truncate">
                           {draft.name.trim() || '未命名自定义模板'}
                         </span>
-                        <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300 shrink-0">
+                        <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-medium text-signal-ink shrink-0">
                           新建中
                         </span>
                       </div>
@@ -484,7 +484,7 @@ export function SummaryTemplateManagerDialog({
                         onClick={() => void handleSelectSidebarTemplate(tpl.id)}
                         className={`shrink-0 md:shrink md:w-full text-left rounded-md border px-2.5 py-2 transition-colors ${
                           isActive
-                            ? 'border-blue-500/60 bg-blue-500/12 text-foreground'
+                            ? 'border-primary/30 bg-primary/12 text-foreground'
                             : 'border-transparent hover:bg-muted/70 text-muted-foreground hover:text-foreground'
                         }`}
                       >
@@ -508,7 +508,7 @@ export function SummaryTemplateManagerDialog({
                             </span>
                           )}
                           {isCustomOnly && (
-                            <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-purple-700 dark:text-purple-300">
+                            <span className="rounded-[2px] bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-signal-ink">
                               自定义
                             </span>
                           )}
@@ -537,7 +537,7 @@ export function SummaryTemplateManagerDialog({
                   onClick={() => setMode('preview')}
                   className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     mode === 'preview'
-                      ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                      ? 'bg-primary/15 text-signal-ink'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -549,7 +549,7 @@ export function SummaryTemplateManagerDialog({
                   onClick={() => setMode('edit')}
                   className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     mode === 'edit'
-                      ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                      ? 'bg-primary/15 text-signal-ink'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -570,7 +570,7 @@ export function SummaryTemplateManagerDialog({
                       className={`h-7 px-2.5 text-xs gap-1 ${
                         isSelectedForMeeting
                           ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-blue-600 hover:bg-blue-700 text-white'
+                          : 'bg-primary hover:bg-primary text-primary-foreground'
                       }`}
                     >
                       <Check className="h-3 w-3" />
@@ -697,7 +697,7 @@ export function SummaryTemplateManagerDialog({
                         共 {draft.sections.length} 个输出章节
                       </span>
                       {isCreatingNew ? (
-                        <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                        <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-signal-ink">
                           新建草稿预览
                         </span>
                       ) : isDirty ? (
@@ -709,7 +709,7 @@ export function SummaryTemplateManagerDialog({
                           {activeDetails.is_customized ? '内置模板（已自定义）' : '内置模板'}
                         </span>
                       ) : (
-                        <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-[11px] font-medium text-purple-700 dark:text-purple-300">
+                        <span className="rounded-[2px] bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-signal-ink">
                           自定义模板
                         </span>
                       )}
@@ -749,7 +749,7 @@ export function SummaryTemplateManagerDialog({
 
                 {previewStyle === 'visual' ? (
                   /* Simulated Output Document Outline */
-                  <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-4">
+                  <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-4">
                     <div className="border-b border-border/80 pb-2.5">
                       <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                         AI 输出摘要框架示意
@@ -772,7 +772,7 @@ export function SummaryTemplateManagerDialog({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-signal-ink">
                                   {idx + 1}
                                 </span>
                                 <h4 className="text-sm font-semibold text-foreground truncate">
@@ -886,7 +886,7 @@ export function SummaryTemplateManagerDialog({
               <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
                   {!isCreatingNew && activeDetails?.is_builtin && (
-                    <div className="rounded-lg border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-xs text-blue-800 dark:text-blue-300">
+                    <div className="rounded-lg border border-primary/25 bg-primary/10 px-3 py-2 text-xs text-signal-ink">
                       正在编辑内置模板「{activeDetails.name}」。保存后将作为个人自定义版本优先生效，随时可通过顶部「恢复默认」还原。
                     </div>
                   )}
@@ -953,7 +953,7 @@ export function SummaryTemplateManagerDialog({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2">
-                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-blue-500/15 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-signal-ink">
                                   {idx + 1}
                                 </span>
                                 <span className="text-xs font-medium text-foreground">
@@ -1089,7 +1089,7 @@ export function SummaryTemplateManagerDialog({
                                             example_item_format: null,
                                           })
                                         }
-                                        className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-blue-500/50 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                                        className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-primary/30 hover:text-signal-ink dark:hover:text-signal-ink cursor-pointer"
                                       >
                                         +{preset.label}
                                       </button>
@@ -1179,7 +1179,7 @@ export function SummaryTemplateManagerDialog({
                       size="sm"
                       disabled={saving || (!isDirty && !isCreatingNew)}
                       onClick={() => void handleSave()}
-                      className="h-8 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+                      className="h-8 px-3 text-xs bg-primary hover:bg-primary text-primary-foreground gap-1.5"
                     >
                       {saving ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

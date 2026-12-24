@@ -90,28 +90,28 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
   };
 
   return (
-    <div className="mb-4 p-4 bg-blue-50 dark:bg-blue-950/40 border-2 border-blue-300 dark:border-blue-800 rounded-lg">
+    <div className="mb-4 p-4 bg-primary/[0.06] dark:bg-primary/20 border-2 border-primary/40 dark:border-primary/30 rounded-lg">
       <div className="flex items-start gap-3">
-        <Database className="h-6 w-6 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
+        <Database className="h-6 w-6 text-signal-ink mt-0.5 flex-shrink-0" />
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-1">
-            <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-            <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-200">
+            <AlertCircle className="h-4 w-4 text-signal-ink" />
+            <h3 className="text-sm font-semibold text-signal-ink">
               检测到旧版 Meetily 安装数据！
             </h3>
           </div>
-          <p className="text-sm text-blue-800 dark:text-blue-300 mb-2">
+          <p className="text-sm text-signal-ink mb-2">
             检测到您此前安装的 Meetily（Python 后端版本）遗留数据库。
           </p>
           <div className="bg-background/50 rounded p-2 mb-3">
-            <p className="text-xs text-blue-700 dark:text-blue-300 font-mono break-all">
+            <p className="text-xs text-signal-ink font-mono break-all">
               {detectedPath}
             </p>
-            <p className="text-xs text-blue-600 dark:text-blue-400 mt-1">
+            <p className="text-xs text-signal-ink mt-1">
               大小：{formatFileSize(dbSize)}
             </p>
           </div>
-          <p className="text-sm text-blue-800 dark:text-blue-300 mb-3">
+          <p className="text-sm text-signal-ink mb-3">
             是否要导入此前的会议记录、转录内容和摘要？
           </p>
           
@@ -138,7 +138,7 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
             <button
               onClick={handleNo}
               disabled={isImporting}
-              className="flex-1 px-4 py-2 border-2 border-blue-400 dark:border-blue-700 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950/60 disabled:bg-muted disabled:cursor-not-allowed transition-colors"
+              className="flex-1 px-4 py-2 border-2 border-primary/40 dark:border-primary text-signal-ink rounded-lg hover:bg-primary/10 dark:hover:bg-primary/20 disabled:bg-muted disabled:cursor-not-allowed transition-colors"
             >
               不导入，手动浏览
             </button>

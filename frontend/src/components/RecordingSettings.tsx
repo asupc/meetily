@@ -452,9 +452,9 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
   if (loading) {
     return (
       <div className="space-y-6 animate-pulse">
-        <div className="h-60 bg-card border border-border rounded-xl"></div>
-        <div className="h-44 bg-card border border-border rounded-xl"></div>
-        <div className="h-56 bg-card border border-border rounded-xl"></div>
+        <div className="h-60 bg-card border border-border rounded-lg"></div>
+        <div className="h-44 bg-card border border-border rounded-lg"></div>
+        <div className="h-56 bg-card border border-border rounded-lg"></div>
       </div>
     );
   }
@@ -472,9 +472,9 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
   return (
     <div className="space-y-6">
       {/* Card 1: Recording & Post-Recording Automation Pipeline */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-start gap-3.5 mb-5">
-          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
             <Workflow className="w-4 h-4" />
           </div>
           <div>
@@ -487,7 +487,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
 
         {/* Visual Pipeline Overview */}
         <div className="mb-5 p-3.5 rounded-lg border border-border bg-muted/40 flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/15 border border-blue-500/30 text-blue-700 dark:text-blue-300 font-medium">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary/15 border border-primary/30 text-signal-ink font-medium">
             <Disc3 className="w-3.5 h-3.5" />
             1. 会议录音
           </span>
@@ -495,7 +495,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium ${
               hasAutoTranscriptionStep
-                ? 'bg-blue-500/15 border-blue-500/30 text-blue-700 dark:text-blue-300'
+                ? 'bg-primary/15 border-primary/30 text-signal-ink'
                 : 'bg-background border-border text-muted-foreground'
             }`}
           >
@@ -506,7 +506,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium ${
               termPrefs.autoProofreadAfterTranscription
-                ? 'bg-purple-500/15 border-purple-500/30 text-purple-700 dark:text-purple-300'
+                ? 'bg-primary/10 border-primary/30 text-signal-ink'
                 : 'bg-background border-border text-muted-foreground'
             }`}
           >
@@ -545,7 +545,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
                 <span
                   className={`text-xs font-medium ${
                     preferences.live_transcription
-                      ? 'text-blue-600 dark:text-blue-400'
+                      ? 'text-signal-ink'
                       : 'text-muted-foreground'
                   }`}
                 >
@@ -616,7 +616,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
               <span
                 className={`text-xs font-medium ${
                   workflowPrefs.autoTranscribeAfterRecording && !preferences.live_transcription
-                    ? 'text-blue-600 dark:text-blue-400'
+                    ? 'text-signal-ink'
                     : 'text-muted-foreground'
                 }`}
               >
@@ -650,7 +650,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
                 <span
                   className={`text-xs font-medium ${
                     termPrefs.autoProofreadAfterTranscription
-                      ? 'text-purple-600 dark:text-purple-400'
+                      ? 'text-signal-ink'
                       : 'text-muted-foreground'
                   }`}
                 >
@@ -676,7 +676,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-xs text-blue-600 dark:text-blue-400"
+                    className="h-7 px-2 text-xs text-signal-ink"
                     onClick={() => onNavigateTab('Transcriptionmodels')}
                   >
                     编辑行业词表
@@ -735,7 +735,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 text-xs text-blue-600 dark:text-blue-400"
+                  className="h-7 px-2 text-xs text-signal-ink"
                   onClick={() => onNavigateTab('summaryModels')}
                 >
                   配置摘要模型与模板
@@ -747,9 +747,9 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
       </div>
 
       {/* Card 2: Recording Storage & Notifications */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-start gap-3.5 mb-5">
-          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
             <Disc3 className="w-4 h-4" />
           </div>
           <div>
@@ -775,7 +775,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
               <span
                 className={`text-xs font-medium ${
                   preferences.auto_save
-                    ? 'text-blue-600 dark:text-blue-400'
+                    ? 'text-signal-ink'
                     : 'text-muted-foreground'
                 }`}
               >
@@ -848,9 +848,9 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
                 )}
               </div>
 
-              <div className="flex items-start gap-2.5 p-3.5 border border-blue-500/25 rounded-lg bg-blue-500/10">
-                <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-blue-800 dark:text-blue-300 space-y-0.5">
+              <div className="flex items-start gap-2.5 p-3.5 border border-primary/25 rounded-lg bg-primary/10">
+                <Info className="w-4 h-4 text-signal-ink shrink-0 mt-0.5" />
+                <div className="text-xs text-signal-ink space-y-0.5">
                   <div>
                     <strong>文件格式：</strong>
                     {preferences.file_format.toUpperCase()} 音频文件
@@ -875,7 +875,7 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
               <span
                 className={`text-xs font-medium ${
                   showRecordingNotification
-                    ? 'text-blue-600 dark:text-blue-400'
+                    ? 'text-signal-ink'
                     : 'text-muted-foreground'
                 }`}
               >
@@ -907,9 +907,9 @@ export function RecordingSettings({ onSave, onNavigateTab }: RecordingSettingsPr
       </div>
 
       {/* Card 3: Device Preferences */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="hw-panel p-5">
         <div className="flex items-start gap-3.5 mb-5">
-          <div className="w-9 h-9 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-signal-ink shrink-0 mt-0.5">
             <Headphones className="w-4 h-4" />
           </div>
           <div>

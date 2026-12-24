@@ -348,8 +348,8 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
               </>
             ) : isLoadingModel ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
-                <span className="text-blue-600 dark:text-blue-400">正在加载模型…</span>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-signal-ink shrink-0" />
+                <span className="text-signal-ink">正在加载模型…</span>
               </>
             ) : (
               <span className="text-muted-foreground">未启动</span>
@@ -412,7 +412,7 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
           className={
             status?.venv_ready && status?.model_downloaded
               ? ''
-              : 'bg-blue-600 hover:bg-blue-700 text-white'
+              : 'bg-primary hover:bg-primary text-primary-foreground'
           }
         >
           {isBusy ? (
@@ -506,7 +506,7 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
           className={`rounded-lg border px-3 py-2 text-xs break-words ${
             status?.last_error
               ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
-              : 'border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+              : 'border-primary/25 bg-primary/10 text-signal-ink'
           }`}
         >
           {status.last_error || status.status_message}
