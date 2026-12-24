@@ -956,6 +956,7 @@ pub fn run() {
             audio::retranscription::is_retranscription_in_progress_command,
             audio::retranscription::get_retranscription_status_command,
             audio::qwen_asr_client::check_qwen_asr_health_command,
+            audio::qwen_asr_client::set_live_asr_context_command,
             audio::qwen_asr_manager::get_qwen_asr_manager_status_command,
             audio::qwen_asr_manager::setup_and_download_qwen_asr_command,
             audio::qwen_asr_manager::start_qwen_asr_server_command,

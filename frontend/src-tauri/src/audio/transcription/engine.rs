@@ -132,10 +132,27 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                 }
             }
         }
+        "qwen_asr" => {
+            info!("🧠 Validating local Qwen3-ASR server...");
+            let endpoint = crate::audio::qwen_asr_client::resolve_qwen_asr_endpoint(app);
+            match super::qwen_asr_provider::validate_qwen_asr_ready(&endpoint).await {
+                Ok(model_name) => {
+                    info!(
+                        "✅ Qwen3-ASR server validation successful: {} is ready at {}",
+                        model_name, endpoint
+                    );
+                    Ok(())
+                }
+                Err(e) => {
+                    warn!("❌ Qwen3-ASR validation failed ({}): {}", endpoint, e);
+                    Err(e)
+                }
+            }
+        }
         other => {
             warn!("❌ Unsupported transcription provider for local recording: {}", other);
             Err(format!(
-                "Provider '{}' is not supported for local transcription. Please select 'localWhisper' or 'parakeet'.",
+                "Provider '{}' is not supported for local transcription. Please select 'localWhisper', 'qwen_asr', or 'parakeet'.",
                 other
             ))
         }
@@ -208,6 +225,21 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                     Err("Parakeet engine not initialized. This should not happen after validation.".to_string())
                 }
             }
+        }
+        "qwen_asr" => {
+            info!("🧠 Initializing Qwen3-ASR live transcription provider");
+            let endpoint = crate::audio::qwen_asr_client::resolve_qwen_asr_endpoint(app);
+            let model_name = super::qwen_asr_provider::validate_qwen_asr_ready(&endpoint)
+                .await
+                .unwrap_or_else(|_| {
+                    if !config.model.trim().is_empty() {
+                        config.model.clone()
+                    } else {
+                        crate::audio::qwen_asr_client::resolve_qwen_asr_model(app)
+                    }
+                });
+            let provider = super::qwen_asr_provider::QwenAsrProvider::new(endpoint, model_name)?;
+            Ok(TranscriptionEngine::Provider(Arc::new(provider)))
         }
         "localWhisper" | _ => {
             info!("🎤 Initializing Whisper transcription engine");

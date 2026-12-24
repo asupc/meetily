@@ -7,9 +7,66 @@
 use anyhow::{anyhow, Result};
 use reqwest::multipart;
 use serde::{Deserialize, Serialize};
+use std::sync::{LazyLock, RwLock};
 use std::time::Duration;
+use tauri::{AppHandle, Runtime};
+use tauri_plugin_store::StoreExt;
 
 pub const DEFAULT_QWEN_ASR_ENDPOINT: &str = "http://127.0.0.1:8765";
+
+/// Dynamic meeting context (topic, background, industry glossary) synced from the
+/// frontend recording workbench for live Qwen3-ASR contextual biasing.
+static LIVE_QWEN_ASR_CONTEXT: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
+
+pub fn get_live_asr_context() -> Option<String> {
+    LIVE_QWEN_ASR_CONTEXT
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+pub fn set_live_asr_context_internal(context: Option<String>) {
+    let cleaned = context
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Ok(mut guard) = LIVE_QWEN_ASR_CONTEXT.write() {
+        *guard = cleaned;
+    }
+}
+
+/// Resolve the preferred Qwen3-ASR endpoint from `preferences.json`, falling back
+/// to the managed runtime's active endpoint or the default loopback URL.
+pub fn resolve_qwen_asr_endpoint<R: Runtime>(app: &AppHandle<R>) -> String {
+    if let Ok(store) = app.store("preferences.json") {
+        if let Some(ep) = store
+            .get("qwen_asr_endpoint")
+            .and_then(|v| v.as_str().map(str::to_string))
+        {
+            let trimmed = ep.trim();
+            if !trimmed.is_empty() {
+                return normalize_endpoint(Some(trimmed));
+            }
+        }
+    }
+    super::qwen_asr_manager::active_qwen_asr_endpoint()
+}
+
+/// Resolve the preferred Qwen3-ASR model ID from `preferences.json`, falling back
+/// to the managed runtime's active model or the default model.
+pub fn resolve_qwen_asr_model<R: Runtime>(app: &AppHandle<R>) -> String {
+    if let Ok(store) = app.store("preferences.json") {
+        if let Some(model) = store
+            .get("qwen_asr_model")
+            .and_then(|v| v.as_str().map(str::to_string))
+        {
+            let trimmed = model.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    super::qwen_asr_manager::active_qwen_asr_model()
+}
 
 /// Maximum characters kept from user/meeting base context (topic + glossary).
 const MAX_BASE_CONTEXT_CHARS: usize = 450;
@@ -274,6 +331,12 @@ pub async fn check_qwen_asr_health_command(
     check_qwen_asr_health(endpoint.as_deref())
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_live_asr_context_command(context: Option<String>) -> Result<(), String> {
+    set_live_asr_context_internal(context);
+    Ok(())
 }
 
 #[cfg(test)]

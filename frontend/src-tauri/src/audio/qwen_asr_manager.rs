@@ -88,6 +88,28 @@ impl QwenAsrRuntimeState {
 static QWEN_ASR_RUNTIME: LazyLock<Mutex<QwenAsrRuntimeState>> =
     LazyLock::new(|| Mutex::new(QwenAsrRuntimeState::default()));
 
+/// Return the currently configured/active Qwen3-ASR HTTP endpoint from runtime state.
+pub fn active_qwen_asr_endpoint() -> String {
+    if let Ok(state) = QWEN_ASR_RUNTIME.lock() {
+        let ep = state.active_endpoint.trim();
+        if !ep.is_empty() {
+            return normalize_endpoint(Some(ep));
+        }
+    }
+    DEFAULT_QWEN_ASR_ENDPOINT.to_string()
+}
+
+/// Return the currently configured/active Qwen3-ASR model ID from runtime state.
+pub fn active_qwen_asr_model() -> String {
+    if let Ok(state) = QWEN_ASR_RUNTIME.lock() {
+        let model = state.active_model.trim();
+        if !model.is_empty() {
+            return model.to_string();
+        }
+    }
+    DEFAULT_QWEN_ASR_MODEL.to_string()
+}
+
 fn push_log(line: impl Into<String>) {
     if let Ok(mut state) = QWEN_ASR_RUNTIME.lock() {
         state.push_log_locked(line);
