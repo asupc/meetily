@@ -37,32 +37,32 @@ pub struct Template {
 impl Template {
     /// Validates the template structure
     pub fn validate(&self) -> Result<(), String> {
-        if self.name.is_empty() {
-            return Err("Template name cannot be empty".to_string());
+        if self.name.trim().is_empty() {
+            return Err("模板名称不能为空".to_string());
         }
 
-        if self.description.is_empty() {
-            return Err("Template description cannot be empty".to_string());
+        if self.description.trim().is_empty() {
+            return Err("模板说明不能为空".to_string());
         }
 
         if self.sections.is_empty() {
-            return Err("Template must have at least one section".to_string());
+            return Err("模板至少需要包含一个章节".to_string());
         }
 
         for (i, section) in self.sections.iter().enumerate() {
-            if section.title.is_empty() {
-                return Err(format!("Section {} has empty title", i));
+            if section.title.trim().is_empty() {
+                return Err(format!("第 {} 个章节标题不能为空", i + 1));
             }
 
-            if section.instruction.is_empty() {
-                return Err(format!("Section '{}' has empty instruction", section.title));
+            if section.instruction.trim().is_empty() {
+                return Err(format!("章节「{}」的写作指令不能为空", section.title.trim()));
             }
 
             match section.format.as_str() {
                 "paragraph" | "list" | "string" => {},
                 other => return Err(format!(
-                    "Section '{}' has invalid format '{}'. Must be 'paragraph', 'list', or 'string'",
-                    section.title, other
+                    "章节「{}」的格式 '{}' 无效，必须是 'paragraph'、'list' 或 'string'",
+                    section.title.trim(), other
                 )),
             }
         }
@@ -79,6 +79,61 @@ impl Template {
         }
 
         markdown
+    }
+
+    /// Generates a readable markdown framework preview illustrating headings,
+    /// section output shapes (paragraph / list / table / single-line field),
+    /// and extraction instructions.
+    pub fn to_framework_preview(&self) -> String {
+        let mut out = String::from("# [AI 自动生成的会议标题]\n\n");
+
+        for section in &self.sections {
+            out.push_str(&format!("## {}\n\n", section.title.trim()));
+
+            let item_fmt = section
+                .item_format
+                .as_deref()
+                .or(section.example_item_format.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            if let Some(fmt) = item_fmt {
+                if fmt.contains('|') {
+                    out.push_str(fmt);
+                    out.push('\n');
+                    // Append one illustrative placeholder row matching column count
+                    if let Some(header_line) = fmt.lines().next() {
+                        let cols = header_line
+                            .trim()
+                            .trim_matches('|')
+                            .split('|')
+                            .filter(|c| !c.trim().is_empty())
+                            .count();
+                        if cols > 0 {
+                            let row = vec!["示例内容…"; cols].join(" | ");
+                            out.push_str(&format!("| {} |\n", row));
+                        }
+                    }
+                    out.push('\n');
+                } else {
+                    out.push_str(&format!("- {}\n- …\n\n", fmt));
+                }
+            } else {
+                match section.format.as_str() {
+                    "list" => {
+                        out.push_str("- 要点 1…\n- 要点 2…\n\n");
+                    }
+                    "paragraph" => {
+                        out.push_str("> 段落正文（依据会议内容自动生成完整叙述）\n\n");
+                    }
+                    _ => {
+                        out.push_str("`[单行字段内容]`\n\n");
+                    }
+                }
+            }
+        }
+
+        out.trim_end().to_string()
     }
 
     /// Generates section-specific instructions for the LLM
