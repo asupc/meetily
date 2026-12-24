@@ -215,7 +215,7 @@ export function TerminologyProofreadDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[520px]"
+        className="sm:max-w-[560px] max-h-[85vh] overflow-y-auto"
         onEscapeKeyDown={(e) => {
           if (isProcessing) e.preventDefault();
         }}

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Check,
+  Eye,
   FilePlus2,
   FileText,
   RotateCcw,
@@ -23,6 +24,7 @@ import {
   buildEffectiveVocabulary,
   loadTerminologyPreferences,
 } from '@/lib/terminology-preferences';
+import { IndustryTerminologyPreviewDialog } from '@/components/IndustryTerminologyPreviewDialog';
 import { buildQwenAsrContextPrompt } from '@/lib/qwen-asr-preferences';
 import {
   EMPTY_RECORDING_DRAFT,
@@ -42,6 +44,8 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
   const [draft, setDraft] = useState<RecordingMeetingDraft>(EMPTY_RECORDING_DRAFT);
   const [pickingFiles, setPickingFiles] = useState(false);
   const [initialized, setInitialized] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewIndustryId, setPreviewIndustryId] = useState<string | null>(null);
 
   // Load any in-session draft; if terminology hasn't been customized yet, seed from global preferences.
   useEffect(() => {
@@ -288,34 +292,69 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
 
       {/* Industry & Custom Terminology for Post-Transcription Proofreading */}
       <div className="space-y-2.5 pt-2 border-t border-border/70">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Label className="text-xs font-medium text-foreground flex items-center gap-1.5">
             <BookOpen className="w-3.5 h-3.5 text-muted-foreground" />
             <span>所属行业与专业术语（用于后续转录校对）</span>
           </Label>
-          <span className="text-[11px] text-muted-foreground">
-            已选 {draft.selectedIndustries.length} 个行业
-          </span>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewIndustryId(
+                  draft.selectedIndustries[0] ?? INDUSTRY_PRESETS[0]?.id ?? null
+                );
+                setPreviewOpen(true);
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              <Eye className="w-3 h-3" />
+              <span>预览词表</span>
+            </button>
+            <span className="text-[11px] text-muted-foreground">
+              已选 {draft.selectedIndustries.length} 个行业
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
           {INDUSTRY_PRESETS.map((preset) => {
             const selected = draft.selectedIndustries.includes(preset.id);
             return (
-              <button
+              <div
                 key={preset.id}
-                type="button"
-                onClick={() => toggleIndustry(preset.id)}
-                title={preset.description}
-                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center rounded-md border text-xs font-medium transition-colors overflow-hidden ${
                   selected
                     ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300'
                     : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
                 }`}
               >
-                {selected && <Check className="h-3 w-3 shrink-0" />}
-                <span>{preset.name}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => toggleIndustry(preset.id)}
+                  title={preset.description}
+                  className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 cursor-pointer"
+                >
+                  {selected && <Check className="h-3 w-3 shrink-0" />}
+                  <span>{preset.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewIndustryId(preset.id);
+                    setPreviewOpen(true);
+                  }}
+                  title={`预览「${preset.name}」的 ${preset.terms.length} 个术语`}
+                  aria-label={`预览 ${preset.name} 术语词表`}
+                  className={`inline-flex items-center justify-center px-1.5 py-1 border-l transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-blue-500/30 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300'
+                      : 'border-border/70 hover:bg-muted text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -384,6 +423,14 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
           </div>
         )}
       </div>
+
+      <IndustryTerminologyPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        initialIndustryId={previewIndustryId}
+        selectedIndustries={draft.selectedIndustries}
+        onToggleIndustry={toggleIndustry}
+      />
     </div>
   );
 }
