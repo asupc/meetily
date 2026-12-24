@@ -17,6 +17,9 @@ use crate::audio::capture::AudioCaptureBackend;
 pub struct RecordingPreferences {
     pub save_folder: PathBuf,
     pub auto_save: bool,
+    /// Enable live speech-to-text transcription while recording (independent of `auto_save`).
+    #[serde(default)]
+    pub live_transcription: bool,
     pub file_format: String,
     /// Microphone, then system audio: 0 is legacy, 1 is an exact ID.
     #[serde(default)]
@@ -39,6 +42,7 @@ impl Default for RecordingPreferences {
         Self {
             save_folder: get_default_recordings_folder(),
             auto_save: true,
+            live_transcription: false,
             file_format: "mp4".to_string(),
             device_selection_version: [1; 2],
             unresolved_devices: [false; 2],
@@ -333,8 +337,8 @@ pub async fn load_recording_preferences<R: Runtime>(
         }
     }
 
-    info!("Loaded recording preferences: save_folder={:?}, auto_save={}, format={}, mic={:?}, system={:?}",
-          prefs.save_folder, prefs.auto_save, prefs.file_format,
+    info!("Loaded recording preferences: save_folder={:?}, auto_save={}, live_transcription={}, format={}, mic={:?}, system={:?}",
+          prefs.save_folder, prefs.auto_save, prefs.live_transcription, prefs.file_format,
           prefs.preferred_mic_device, prefs.preferred_system_device);
     Ok(prefs)
 }
@@ -344,8 +348,8 @@ pub async fn save_recording_preferences<R: Runtime>(
     app: &AppHandle<R>,
     preferences: &RecordingPreferences,
 ) -> Result<()> {
-    info!("Saving recording preferences: save_folder={:?}, auto_save={}, format={}, mic={:?}, system={:?}",
-          preferences.save_folder, preferences.auto_save, preferences.file_format,
+    info!("Saving recording preferences: save_folder={:?}, auto_save={}, live_transcription={}, format={}, mic={:?}, system={:?}",
+          preferences.save_folder, preferences.auto_save, preferences.live_transcription, preferences.file_format,
           preferences.preferred_mic_device, preferences.preferred_system_device);
 
     // Get or create store

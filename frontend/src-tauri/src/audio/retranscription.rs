@@ -1,7 +1,7 @@
 // Retranscription module - allows re-processing stored audio with different settings
 
 use crate::audio::decoder::decode_audio_file;
-use crate::audio::vad::get_speech_chunks_with_progress;
+use crate::audio::vad::{get_speech_chunks_with_progress, SpeechSegment};
 use super::common::{create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
@@ -66,6 +66,139 @@ impl Drop for RetranscriptionGuard {
 /// latency requirement, and short redemption fragments speech at every
 /// natural sentence/topic pause (500ms-2s)
 const VAD_REDEMPTION_TIME_MS: u32 = 2000;
+
+/// 缓存 VAD 片段边界的文件名（保存在会议目录下，避免每次重新转录都重跑 VAD）
+const VAD_CACHE_FILE: &str = "vad_cache.json";
+const VAD_CACHE_VERSION: u32 = 1;
+const VAD_SAMPLE_RATE: u32 = 16000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct VadCacheSegment {
+    start_ms: f64,
+    end_ms: f64,
+    confidence: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct VadCache {
+    version: u32,
+    audio_file: String,
+    audio_size: u64,
+    /// 音频文件修改时间（Unix 毫秒），音频被替换后缓存自动失效
+    audio_modified_ms: u64,
+    redemption_time_ms: u32,
+    segments: Vec<VadCacheSegment>,
+}
+
+/// 读取音频文件的缓存标识（文件名、大小、修改时间）
+fn vad_cache_audio_key(audio_path: &Path) -> Result<(String, u64, u64)> {
+    let metadata = std::fs::metadata(audio_path)?;
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let file_name = audio_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    Ok((file_name, metadata.len(), modified_ms))
+}
+
+/// 尝试加载缓存并按时间边界从已解码音频切出语音片段。
+/// 音频文件或 VAD 参数发生变化、或缓存损坏/越界时返回 None，调用方回退到重新运行 VAD。
+fn load_cached_vad_segments(
+    folder: &Path,
+    audio_path: &Path,
+    redemption_time_ms: u32,
+    audio_samples_16k: &[f32],
+) -> Option<Vec<SpeechSegment>> {
+    let (audio_file, audio_size, audio_modified_ms) = vad_cache_audio_key(audio_path).ok()?;
+    let raw = std::fs::read_to_string(folder.join(VAD_CACHE_FILE)).ok()?;
+    let cache: VadCache = serde_json::from_str(&raw).ok()?;
+
+    if cache.version != VAD_CACHE_VERSION
+        || cache.audio_file != audio_file
+        || cache.audio_size != audio_size
+        || cache.audio_modified_ms != audio_modified_ms
+        || cache.redemption_time_ms != redemption_time_ms
+        || cache.segments.is_empty()
+    {
+        return None;
+    }
+
+    let total_samples = audio_samples_16k.len();
+    let rate = VAD_SAMPLE_RATE as f64;
+    let mut segments = Vec::with_capacity(cache.segments.len());
+
+    for cached in &cache.segments {
+        if cached.start_ms < 0.0 || cached.end_ms <= cached.start_ms {
+            return None;
+        }
+        let start_sample = ((cached.start_ms / 1000.0) * rate).round() as usize;
+        let end_sample = ((cached.end_ms / 1000.0) * rate).round() as usize;
+        if end_sample > total_samples || start_sample >= end_sample {
+            return None;
+        }
+        segments.push(SpeechSegment {
+            samples: audio_samples_16k[start_sample..end_sample].to_vec(),
+            start_timestamp_ms: cached.start_ms,
+            end_timestamp_ms: cached.end_ms,
+            confidence: cached.confidence,
+        });
+    }
+
+    Some(segments)
+}
+
+fn save_vad_cache(
+    folder: &Path,
+    audio_path: &Path,
+    redemption_time_ms: u32,
+    segments: &[SpeechSegment],
+) {
+    let key = vad_cache_audio_key(audio_path);
+    let (audio_file, audio_size, audio_modified_ms) = match key {
+        Ok(v) => v,
+        Err(e) => {
+            warn!("Failed to read audio metadata for VAD cache: {}", e);
+            return;
+        }
+    };
+
+    let cache = VadCache {
+        version: VAD_CACHE_VERSION,
+        audio_file,
+        audio_size,
+        audio_modified_ms,
+        redemption_time_ms,
+        segments: segments
+            .iter()
+            .map(|s| VadCacheSegment {
+                start_ms: s.start_timestamp_ms,
+                end_ms: s.end_timestamp_ms,
+                confidence: s.confidence,
+            })
+            .collect(),
+    };
+
+    let temp_path = folder.join(".vad_cache.json.tmp");
+    let cache_path = folder.join(VAD_CACHE_FILE);
+    let write_result = serde_json::to_string_pretty(&cache)
+        .map_err(anyhow::Error::from)
+        .and_then(|json| std::fs::write(&temp_path, json).map_err(anyhow::Error::from))
+        .and_then(|_| std::fs::rename(&temp_path, &cache_path).map_err(anyhow::Error::from));
+    match write_result {
+        Ok(()) => info!(
+            "Saved VAD cache with {} segments to {}",
+            cache.segments.len(),
+            cache_path.display()
+        ),
+        Err(e) => warn!("Failed to write VAD cache {}: {}", cache_path.display(), e),
+    }
+}
 
 /// Progress update emitted during retranscription
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,45 +417,72 @@ async fn run_retranscription<R: Runtime>(
     .map_err(|e| anyhow!("Resample task panicked: {}", e))?;
     info!("Converted to 16kHz mono format: {} samples", audio_samples.len());
 
-    emit_progress(&app, &meeting_id, "vad", 20, "正在检测语音片段…");
+    // 先尝试复用上次的 VAD 结果：音频与 VAD 参数未变时跳过耗时的语音片段检测
+    let speech_segments = if let Some(cached) = load_cached_vad_segments(
+        &folder_path,
+        &audio_path,
+        VAD_REDEMPTION_TIME_MS,
+        &audio_samples,
+    ) {
+        info!(
+            "Reusing cached VAD speech segments ({} segments) for meeting {}",
+            cached.len(),
+            meeting_id
+        );
+        emit_progress(
+            &app,
+            &meeting_id,
+            "vad",
+            25,
+            &format!("已复用缓存的语音片段（{} 段）", cached.len()),
+        );
+        cached
+    } else {
+        emit_progress(&app, &meeting_id, "vad", 20, "正在检测语音片段…");
 
-    // Check for cancellation
-    if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
-        return Err(anyhow!("Retranscription cancelled"));
-    }
+        // Check for cancellation
+        if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
+            return Err(anyhow!("Retranscription cancelled"));
+        }
 
-    // Use VAD to find natural speech boundaries (same approach as live transcription)
-    // IMPORTANT: Run VAD in a blocking task to avoid blocking the async runtime
-    // For large files (35+ minutes), VAD processing can take several minutes
-    let app_for_vad = app.clone();
-    let meeting_id_for_vad = meeting_id.clone();
+        // Use VAD to find natural speech boundaries (same approach as live transcription)
+        // IMPORTANT: Run VAD in a blocking task to avoid blocking the async runtime
+        // For large files (35+ minutes), VAD processing can take several minutes
+        let app_for_vad = app.clone();
+        let meeting_id_for_vad = meeting_id.clone();
 
-    let speech_segments = tokio::task::spawn_blocking(move || {
-        get_speech_chunks_with_progress(
-            &audio_samples,
-            VAD_REDEMPTION_TIME_MS,
-            |vad_progress, segments_found| {
-                // Map VAD progress (0-100) to overall progress (20-25)
-                let overall_progress = 20 + (vad_progress as f32 * 0.05) as u32;
-                emit_progress(
-                    &app_for_vad,
-                    &meeting_id_for_vad,
-                    "vad",
-                    overall_progress,
-                    &format!("正在检测语音片段… {}%（已找到 {} 段）", vad_progress, segments_found),
-                );
+        let detected = tokio::task::spawn_blocking(move || {
+            get_speech_chunks_with_progress(
+                &audio_samples,
+                VAD_REDEMPTION_TIME_MS,
+                |vad_progress, segments_found| {
+                    // Map VAD progress (0-100) to overall progress (20-25)
+                    let overall_progress = 20 + (vad_progress as f32 * 0.05) as u32;
+                    emit_progress(
+                        &app_for_vad,
+                        &meeting_id_for_vad,
+                        "vad",
+                        overall_progress,
+                        &format!("正在检测语音片段… {}%（已找到 {} 段）", vad_progress, segments_found),
+                    );
 
-                // Return false to cancel if cancellation requested
-                !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst)
-            },
-        )
-    })
-    .await
-    .map_err(|e| anyhow!("VAD task panicked: {}", e))?
-    .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
+                    // Return false to cancel if cancellation requested
+                    !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst)
+                },
+            )
+        })
+        .await
+        .map_err(|e| anyhow!("VAD task panicked: {}", e))?
+        .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
+
+        if !detected.is_empty() {
+            save_vad_cache(&folder_path, &audio_path, VAD_REDEMPTION_TIME_MS, &detected);
+        }
+        detected
+    };
 
     let total_segments = speech_segments.len();
-    info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
+    info!("VAD speech segments ready: {} (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
 
     // Diagnostic: log segment duration distribution
     if !speech_segments.is_empty() {
@@ -907,26 +1067,62 @@ pub async fn transcribe_saved_recording<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
     meeting_folder_path: String,
+    language: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+    qwen_asr_endpoint: Option<String>,
+    context_prompt: Option<String>,
 ) -> Result<RetranscriptionResult, String> {
     let config = crate::api::api::api_get_transcript_config(app.clone(), app.state(), None)
         .await?
-        .ok_or_else(|| "未配置转录模型".to_string())?;
+        .unwrap_or_else(|| crate::api::api::TranscriptConfig {
+            provider: "localWhisper".to_string(),
+            model: crate::config::DEFAULT_WHISPER_MODEL.to_string(),
+            api_key: None,
+        });
 
-    match config.provider.as_str() {
+    let effective_provider = provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(config.provider);
+
+    let effective_model = model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(config.model);
+
+    let effective_endpoint = if effective_provider == "qwen_asr" {
+        let ep = qwen_asr_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| super::qwen_asr_client::resolve_qwen_asr_endpoint(&app));
+        Some(ep)
+    } else {
+        None
+    };
+
+    match effective_provider.as_str() {
+        "qwen_asr" => {}
         "parakeet" => crate::parakeet_engine::commands::parakeet_init().await?,
         "localWhisper" | "whisper" => crate::whisper_engine::commands::whisper_init().await?,
-        _ => return Err("请在设置中选择 Whisper 或 Parakeet 转录模型。".to_string()),
+        _ => return Err("请在设置中选择 Qwen3-ASR、Whisper 或 Parakeet 转录模型。".to_string()),
     }
 
     start_retranscription(
         app,
         meeting_id,
         meeting_folder_path,
-        None,
-        Some(config.model),
-        Some(config.provider),
-        None,
-        None,
+        language,
+        Some(effective_model),
+        Some(effective_provider),
+        effective_endpoint,
+        context_prompt,
     )
     .await
     .map_err(|error| error.to_string())
@@ -1002,6 +1198,117 @@ pub async fn get_retranscription_status_command() -> Option<RetranscriptionProgr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make_temp_meeting_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "meetily-vad-cache-test-{}-{}",
+            tag,
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_vad_cache_roundtrip_slices_audio_samples() {
+        let dir = make_temp_meeting_dir("roundtrip");
+        let audio_path = dir.join("audio.wav");
+        std::fs::write(&audio_path, b"fake-audio-bytes").unwrap();
+
+        let audio_16k: Vec<f32> = (0..16000).map(|i| i as f32 / 16000.0).collect();
+        let detected = vec![
+            SpeechSegment {
+                samples: audio_16k[1600..4800].to_vec(),
+                start_timestamp_ms: 100.0,
+                end_timestamp_ms: 300.0,
+                confidence: 0.9,
+            },
+            SpeechSegment {
+                samples: audio_16k[8000..9600].to_vec(),
+                start_timestamp_ms: 500.0,
+                end_timestamp_ms: 600.0,
+                confidence: 0.8,
+            },
+        ];
+
+        save_vad_cache(&dir, &audio_path, VAD_REDEMPTION_TIME_MS, &detected);
+
+        let loaded = load_cached_vad_segments(
+            &dir,
+            &audio_path,
+            VAD_REDEMPTION_TIME_MS,
+            &audio_16k,
+        )
+        .expect("cache should hit");
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].start_timestamp_ms, 100.0);
+        assert_eq!(loaded[0].end_timestamp_ms, 300.0);
+        assert_eq!(loaded[0].samples.len(), 3200);
+        assert_eq!(loaded[0].samples, audio_16k[1600..4800]);
+        assert_eq!(loaded[1].start_timestamp_ms, 500.0);
+        assert_eq!(loaded[1].end_timestamp_ms, 600.0);
+        assert_eq!(loaded[1].samples, audio_16k[8000..9600]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_vad_cache_invalidated_by_redemption_time_and_audio_change() {
+        let dir = make_temp_meeting_dir("invalidate");
+        let audio_path = dir.join("audio.wav");
+        std::fs::write(&audio_path, b"fake-audio-bytes").unwrap();
+
+        let audio_16k = vec![0.5f32; 16000];
+        let detected = vec![SpeechSegment {
+            samples: audio_16k[0..1600].to_vec(),
+            start_timestamp_ms: 0.0,
+            end_timestamp_ms: 100.0,
+            confidence: 0.9,
+        }];
+        save_vad_cache(&dir, &audio_path, VAD_REDEMPTION_TIME_MS, &detected);
+
+        // redemption_time 变化 -> 失效
+        assert!(load_cached_vad_segments(&dir, &audio_path, 500, &audio_16k).is_none());
+
+        // 音频文件大小变化 -> 失效
+        std::fs::write(&audio_path, b"a-different-length-audio-file").unwrap();
+        assert!(load_cached_vad_segments(
+            &dir,
+            &audio_path,
+            VAD_REDEMPTION_TIME_MS,
+            &audio_16k
+        )
+        .is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_vad_cache_rejects_out_of_range_boundary() {
+        let dir = make_temp_meeting_dir("out-of-range");
+        let audio_path = dir.join("audio.wav");
+        std::fs::write(&audio_path, b"fake-audio-bytes").unwrap();
+
+        let audio_16k = vec![0.5f32; 16000];
+        let detected = vec![SpeechSegment {
+            samples: audio_16k[0..1600].to_vec(),
+            start_timestamp_ms: 0.0,
+            end_timestamp_ms: 100.0,
+            confidence: 0.9,
+        }];
+        save_vad_cache(&dir, &audio_path, VAD_REDEMPTION_TIME_MS, &detected);
+
+        // 音频比缓存边界短 -> 不复用，回退重跑 VAD
+        assert!(load_cached_vad_segments(
+            &dir,
+            &audio_path,
+            VAD_REDEMPTION_TIME_MS,
+            &audio_16k[..800]
+        )
+        .is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_create_transcript_segments_empty() {

@@ -188,16 +188,20 @@ fn map_recording_start_error<R: Runtime>(
     }
 }
 
-async fn should_use_live_transcription<R: Runtime>(app: &AppHandle<R>, auto_save: bool) -> bool {
-    // 有录音文件时延后转录；不保存音频时保留实时转录。
-    if auto_save {
+async fn should_use_live_transcription<R: Runtime>(
+    app: &AppHandle<R>,
+    live_transcription_pref: bool,
+) -> bool {
+    if !live_transcription_pref {
         return false;
     }
 
     match transcription::validate_transcription_model_ready(app).await {
         Ok(()) => true,
         Err(error) => {
-            info!("No transcription model ready ({error}); preserving an audio-only recording");
+            info!(
+                "Live transcription requested but model/service is not ready ({error}); preserving an audio-only recording"
+            );
             false
         }
     }
@@ -482,18 +486,29 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         "message": "录音初始化已开始"
     })).map_err(|e| e.to_string())?;
 
-    // Load recording preferences to get auto_save AND device preferences
-    let (auto_save, preferred_mic_name, preferred_system_name, save_folder) =
+    // Load recording preferences to get auto_save, live_transcription AND device preferences
+    let (auto_save, live_transcription_pref, preferred_mic_name, preferred_system_name, save_folder) =
         match super::recording_preferences::load_recording_preferences(&app).await {
             Ok(prefs) => {
-                info!("📋 Loaded recording preferences: auto_save={}, preferred_mic={:?}, preferred_system={:?}",
-                      prefs.auto_save, prefs.preferred_mic_device, prefs.preferred_system_device);
+                info!(
+                    "📋 Loaded recording preferences: auto_save={}, live_transcription={}, preferred_mic={:?}, preferred_system={:?}",
+                    prefs.auto_save,
+                    prefs.live_transcription,
+                    prefs.preferred_mic_device,
+                    prefs.preferred_system_device
+                );
                 let (mic, system) = prefs.start_device_selection(
                     prefs.preferred_mic_device.clone(),
                     prefs.preferred_system_device.clone(),
                     cfg!(target_os = "linux"),
                 )?;
-                (prefs.auto_save, mic, system, prefs.save_folder.clone())
+                (
+                    prefs.auto_save,
+                    prefs.live_transcription,
+                    mic,
+                    system,
+                    prefs.save_folder.clone(),
+                )
             }
             Err(e) => {
                 return Err(format!("加载录音偏好失败：{}", e));
@@ -546,7 +561,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
-    let live_transcription_enabled = should_use_live_transcription(&app, auto_save).await;
+    let live_transcription_enabled =
+        should_use_live_transcription(&app, live_transcription_pref).await;
     // Ensure audio is always persisted when recording without live transcription
     let effective_auto_save = auto_save || !live_transcription_enabled;
 
@@ -707,6 +723,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         .map_err(|e| format!("加载录音偏好失败：{}", e))?;
     let (mic_device_name, system_device_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name, system_device_name).await?;
     let auto_save = prefs.auto_save;
+    let live_transcription_pref = prefs.live_transcription;
     let save_folder = prefs.save_folder.clone();
 
     #[cfg(target_os = "linux")]
@@ -754,7 +771,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
     });
 
-    let live_transcription_enabled = should_use_live_transcription(&app, auto_save).await;
+    let live_transcription_enabled =
+        should_use_live_transcription(&app, live_transcription_pref).await;
     // Ensure audio is always persisted when recording without live transcription
     let effective_auto_save = auto_save || !live_transcription_enabled;
 
@@ -1160,6 +1178,9 @@ async fn stop_recording_for_session<R: Runtime>(
         };
 
         match config.as_deref() {
+            Some("qwen_asr") => {
+                info!("🧠 Keeping managed Qwen3-ASR server running after live transcription");
+            }
             Some("parakeet") => {
                 info!("🦜 Unloading Parakeet model...");
                 let engine_clone = {
