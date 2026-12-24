@@ -147,11 +147,22 @@ describe('summary state restored when returning to a meeting', () => {
     expect(timers.size).toBe(0);
     await show(response());
     expect(text()).toContain('processing');
-    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' }, meetingName: 'New title' });
+    getSummary = async () => response({
+      status: 'completed',
+      data: { markdown: 'Finished summary' },
+      meetingName: 'New title',
+      end: '2026-12-24T07:43:05Z',
+      processing_time: 32.5,
+    });
     await tick();
     expect(text()).toContain('completed');
     expect(text()).toContain('Finished summary');
     expect(text()).toContain('New title');
+    expect(state.summaryTiming).toEqual({
+      end: '2026-12-24T07:43:05Z',
+      start: 'attempt-a',
+      processingTime: 32.5,
+    });
     expect(timers.size).toBe(0);
   });
 
@@ -191,9 +202,20 @@ describe('summary state restored when returning to a meeting', () => {
   });
 
   test('hydrates completed and cancelled records without replaying notifications', async () => {
-    await show(response({ status: 'completed', data: { markdown: 'Finished while away' } }));
+    await show(response({
+      status: 'completed',
+      data: { markdown: 'Finished while away' },
+      start: '2026-12-24T07:42:30Z',
+      end: '2026-12-24T07:43:05Z',
+      processing_time: 35,
+    }));
     expect(state.summaryStatus).toBe('completed');
     expect(text()).toContain('Finished while away');
+    expect(state.summaryTiming).toEqual({
+      end: '2026-12-24T07:43:05Z',
+      start: '2026-12-24T07:42:30Z',
+      processingTime: 35,
+    });
     await show(null);
     await show(response({ status: 'cancelled', data: { markdown: 'Restored summary' } }));
     expect(state.summaryStatus).toBe('completed');

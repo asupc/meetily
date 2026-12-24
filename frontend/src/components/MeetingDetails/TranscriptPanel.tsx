@@ -7,11 +7,17 @@ import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { TerminologyProofreadDialog } from './TerminologyProofreadDialog';
 import { Button } from '@/components/ui/button';
-import { AlertCircle, Loader2, Mic, Sparkles, X } from 'lucide-react';
+import { AlertCircle, Clock, Loader2, Mic, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
+import {
+  formatDurationSeconds,
+  formatLocalDateTime,
+  readTranscriptionTiming,
+  type TranscriptionTiming,
+} from '@/lib/meeting-timing';
 
 interface ActiveRetranscriptionStatus {
   meeting_id: string;
@@ -76,6 +82,20 @@ export function TranscriptPanel({
   const [showProofreadDialog, setShowProofreadDialog] = useState(false);
   const [activeJob, setActiveJob] = useState<ActiveRetranscriptionStatus | null>(null);
   const [isCancellingJob, setIsCancellingJob] = useState(false);
+  const [transcriptionTiming, setTranscriptionTiming] = useState<TranscriptionTiming | null>(null);
+
+  const refreshTranscriptionTiming = useCallback(async () => {
+    if (!meetingId) {
+      setTranscriptionTiming(null);
+      return;
+    }
+    const timing = await readTranscriptionTiming(meetingId);
+    setTranscriptionTiming(timing);
+  }, [meetingId]);
+
+  useEffect(() => {
+    void refreshTranscriptionTiming();
+  }, [refreshTranscriptionTiming]);
 
   const onRefetchRef = useRef(onRefetchTranscripts);
   useEffect(() => {
@@ -122,6 +142,7 @@ export function TranscriptPanel({
           setIsCancellingJob(false);
           if (meetingId && event.payload.meeting_id === meetingId) {
             void onRefetchRef.current?.();
+            void refreshTranscriptionTiming();
           }
         }
       );
@@ -156,7 +177,7 @@ export function TranscriptPanel({
       disposed = true;
       unlisteners.forEach((u) => u());
     };
-  }, [meetingId]);
+  }, [meetingId, refreshTranscriptionTiming]);
 
   const handleCancelActiveJob = useCallback(async () => {
     setIsCancellingJob(true);
@@ -171,10 +192,11 @@ export function TranscriptPanel({
   }, []);
 
   const handleRetranscribeComplete = useCallback(async () => {
+    void refreshTranscriptionTiming();
     if (onRefetchTranscripts) {
       await onRefetchTranscripts();
     }
-  }, [onRefetchTranscripts]);
+  }, [onRefetchTranscripts, refreshTranscriptionTiming]);
 
   // Convert transcripts to segments if pagination is not used but we want virtualization
   const convertedSegments = useMemo(() => {
@@ -203,6 +225,8 @@ export function TranscriptPanel({
   const isOtherMeetingTranscribing = Boolean(
     activeJob && (!meetingId || activeJob.meeting_id !== meetingId)
   );
+  const timingCompletedAtLabel = formatLocalDateTime(transcriptionTiming?.completed_at);
+  const timingDurationLabel = formatDurationSeconds(transcriptionTiming?.duration_seconds);
 
   return (
     <div className="flex h-full min-w-0 w-full bg-card flex-col relative @container">
@@ -223,6 +247,16 @@ export function TranscriptPanel({
           isOtherTranscribing={isOtherMeetingTranscribing}
         />
       </div>
+
+      {!isCurrentMeetingTranscribing && timingCompletedAtLabel && (
+        <div className="px-4 py-1.5 border-b border-border/60 bg-muted/20 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            转录时间：{timingCompletedAtLabel}
+          </span>
+          {timingDurationLabel && <span>耗时：{timingDurationLabel}</span>}
+        </div>
+      )}
 
       {/* Live banner when THIS meeting is re-transcribing over existing transcripts */}
       {isCurrentMeetingTranscribing && convertedSegments.length > 0 && activeJob && (

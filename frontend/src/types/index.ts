@@ -116,6 +116,7 @@ export interface SummaryProcessResponse {
   meeting_id: string;
   start: string | null;
   end: string | null;
+  processing_time?: number | null;
   data: unknown | null;
   error: string | null;
 }

@@ -43,6 +43,7 @@ pub struct SummaryResponse {
     pub meeting_id: String,
     pub start: Option<String>,
     pub end: Option<String>,
+    pub processing_time: f64,
     pub data: Option<serde_json::Value>,
     pub error: Option<String>,
 }
@@ -416,6 +417,7 @@ pub async fn api_get_summary<R: Runtime>(
                     .start_time
                     .map(|time| time.to_rfc3339_opts(SecondsFormat::Nanos, true)),
                 end: process.end_time.map(|time| time.to_rfc3339()),
+                processing_time: process.processing_time,
                 data,
                 error,
             };
@@ -444,6 +446,7 @@ pub async fn api_get_summary<R: Runtime>(
                 meeting_id,
                 start: None,
                 end: None,
+                processing_time: 0.0,
                 data: None,
                 error: None,
             })

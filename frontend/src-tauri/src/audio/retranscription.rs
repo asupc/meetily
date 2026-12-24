@@ -368,6 +368,7 @@ async fn run_retranscription<R: Runtime>(
     qwen_asr_endpoint: Option<String>,
     context_prompt: Option<String>,
 ) -> Result<RetranscriptionResult> {
+    let transcription_started_at = std::time::Instant::now();
     let folder_path = PathBuf::from(&meeting_folder_path);
     let audio_path = find_audio_file(&folder_path)?;
 
@@ -772,6 +773,8 @@ async fn run_retranscription<R: Runtime>(
     ) {
         warn!("Failed to update metadata.json: {}", e);
     }
+
+    super::common::record_transcription_info(&pool, &meeting_id, transcription_started_at).await;
 
     emit_progress(&app, &meeting_id, "complete", 100, "重新转录完成");
 

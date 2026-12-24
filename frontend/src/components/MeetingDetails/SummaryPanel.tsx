@@ -8,7 +8,8 @@ import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
 import { SummaryUpdaterButtonGroup } from './SummaryUpdaterButtonGroup';
 import { useEffect, useRef, useState, RefObject } from 'react';
 import { toast } from 'sonner';
-import { Languages, ChevronDown } from 'lucide-react';
+import { Languages, ChevronDown, Clock } from 'lucide-react';
+import { formatDurationSeconds, formatLocalDateTime, resolveSummaryDurationSeconds, type SummaryTiming } from '@/lib/meeting-timing';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { LanguagePickerPopover } from '@/components/LanguagePickerPopover';
@@ -36,6 +37,7 @@ interface SummaryPanelProps {
   onCopySummary: () => Promise<void>;
   aiSummary: MeetingSummary | null;
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
+  summaryTiming?: SummaryTiming | null;
   transcripts: Transcript[];
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
@@ -67,6 +69,7 @@ export function SummaryPanel({
   onCopySummary,
   aiSummary,
   summaryStatus,
+  summaryTiming,
   transcripts,
   modelConfig,
   setModelConfig,
@@ -213,6 +216,8 @@ export function SummaryPanel({
 
   const isSummaryLoading = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
   const hasSummary = hasVisibleSummaryContent(aiSummary);
+  const completedAtLabel = formatLocalDateTime(summaryTiming?.end);
+  const durationLabel = formatDurationSeconds(resolveSummaryDurationSeconds(summaryTiming));
 
   const languageSlot = (
     <Popover open={langPickerOpen} onOpenChange={setLangPickerOpen}>
@@ -279,6 +284,16 @@ export function SummaryPanel({
           )}
         </div>
       </div>
+
+      {hasSummary && !isSummaryLoading && completedAtLabel && (
+        <div className="px-4 py-1.5 border-b border-border/60 bg-muted/20 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            概要生成时间：{completedAtLabel}
+          </span>
+          {durationLabel && <span>耗时：{durationLabel}</span>}
+        </div>
+      )}
 
       {isSummaryLoading ? (
         <div className="flex items-center justify-center flex-1">

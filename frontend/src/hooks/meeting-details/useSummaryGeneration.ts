@@ -22,6 +22,7 @@ import {
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
 import { readMeetingNotes } from '@/lib/meeting-notes';
+import type { SummaryTiming } from '@/lib/meeting-timing';
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -101,6 +102,15 @@ export function useSummaryGeneration({
 }: UseSummaryGenerationProps) {
   const restored = initialSummary?.meeting_id === meeting.id ? initialSummary : null;
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
+  const [summaryTiming, setSummaryTiming] = useState<SummaryTiming | null>(() =>
+    restored
+      ? {
+          end: restored.end,
+          start: restored.start,
+          processingTime: restored.processing_time ?? null,
+        }
+      : null,
+  );
   const [summaryError, setSummaryError] = useState<string | null>(() =>
     restoredSummaryStatus(restored) === 'error'
       ? restored?.error || '摘要生成失败，请重试。'
@@ -222,6 +232,11 @@ export function useSummaryGeneration({
         );
         return;
       }
+      setSummaryTiming({
+        end: pollingResult.end,
+        start: pollingResult.start,
+        processingTime: pollingResult.processing_time ?? null,
+      });
       const metadata = readSummaryMetadata(pollingResult.data);
       const meetingName = metadata.meetingName || pollingResult.meetingName;
       if (meetingName) {
@@ -264,7 +279,15 @@ export function useSummaryGeneration({
   }, [meeting.id, stopSummaryPolling]);
 
   useEffect(() => {
-    if (!initialSummary || initialSummary.meeting_id !== meeting.id) return;
+    if (!initialSummary || initialSummary.meeting_id !== meeting.id) {
+      setSummaryTiming(null);
+      return;
+    }
+    setSummaryTiming({
+      end: initialSummary.end,
+      start: initialSummary.start,
+      processingTime: initialSummary.processing_time ?? null,
+    });
     const status = restoredSummaryStatus(initialSummary);
     setSummaryStatus(status);
     setSummaryError(status === 'error'
@@ -589,6 +612,7 @@ export function useSummaryGeneration({
   return {
     summaryStatus,
     summaryError,
+    summaryTiming,
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,

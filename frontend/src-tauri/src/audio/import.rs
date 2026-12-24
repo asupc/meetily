@@ -18,7 +18,10 @@ use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use super::audio_processing::create_meeting_folder;
-use super::common::{create_transcript_segments, split_segment_at_silence, write_transcripts_json};
+use super::common::{
+    create_transcript_segments, record_transcription_info, split_segment_at_silence,
+    write_transcripts_json,
+};
 use super::constants::AUDIO_EXTENSIONS;
 use super::recording_preferences::get_default_recordings_folder;
 
@@ -317,6 +320,7 @@ async fn run_import<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportResult> {
+    let transcription_started_at = std::time::Instant::now();
     let source = PathBuf::from(&source_path);
 
     // Validate source file
@@ -662,6 +666,8 @@ async fn run_import<R: Runtime>(
     ) {
         warn!("Failed to write metadata.json: {}", e);
     }
+
+    record_transcription_info(app_state.db_manager.pool(), &meeting_id, transcription_started_at).await;
 
     emit_progress(&app, "complete", 100, "导入完成");
 

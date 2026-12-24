@@ -68,6 +68,29 @@ pub(crate) fn create_transcript_segments(transcripts: &[(String, f64, f64)]) -> 
         .collect()
 }
 
+/// Record the completion time and elapsed seconds of a transcription run into meeting notes.
+pub(crate) async fn record_transcription_info(
+    pool: &sqlx::SqlitePool,
+    meeting_id: &str,
+    started_at: std::time::Instant,
+) {
+    let patch = serde_json::json!({
+        "transcription_info": {
+            "completed_at": chrono::Utc::now().to_rfc3339(),
+            "duration_seconds": started_at.elapsed().as_secs_f64(),
+        }
+    });
+    if let Err(e) = crate::database::repositories::meeting_notes::MeetingNotesRepository::merge_notes_json(
+        pool,
+        meeting_id,
+        patch,
+    )
+    .await
+    {
+        log::warn!("Failed to record transcription timing for meeting {}: {}", meeting_id, e);
+    }
+}
+
 /// Write transcripts.json to a meeting folder (atomic write with temp file)
 pub(crate) fn write_transcripts_json(folder: &Path, segments: &[TranscriptSegment]) -> Result<()> {
     let transcript_path = folder.join("transcripts.json");
