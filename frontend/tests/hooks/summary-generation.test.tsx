@@ -326,4 +326,22 @@ describe('summary state restored when returning to a meeting', () => {
       Date.now = realDateNow;
     }
   });
+
+  test('tracks elapsed start from backend start when restoring and resets on regeneration', async () => {
+    const startedIso = new Date(Date.now() - 65_000).toISOString();
+    await show(response({ start: startedIso }));
+    expect(state.summaryStatus).toBe('processing');
+    expect(state.summaryStartedAt).toBe(new Date(startedIso).getTime());
+
+    getSummary = async () => response({ status: 'idle', start: null });
+    await show(response({ status: 'completed', data: { markdown: 'Old summary' }, start: startedIso }));
+    expect(state.summaryStartedAt).toBe(new Date(startedIso).getTime());
+
+    startProcess = async () => ({ process_id: 'attempt-b' });
+    const beforeGenerate = Date.now();
+    await act(async () => { await state.handleGenerateSummary(); });
+    expect(state.summaryStatus).toBe('processing');
+    expect(state.summaryStartedAt).toBeGreaterThanOrEqual(beforeGenerate);
+    expect(state.summaryStartedAt!).toBeGreaterThan(new Date(startedIso).getTime());
+  });
 });

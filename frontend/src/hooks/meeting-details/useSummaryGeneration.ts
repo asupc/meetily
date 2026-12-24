@@ -127,6 +127,11 @@ export function useSummaryGeneration({
       : null,
   );
   const [summaryProgressLabel, setSummaryProgressLabel] = useState<string | null>(null);
+  const [summaryStartedAt, setSummaryStartedAt] = useState<number | null>(() => {
+    if (restoredSummaryStatus(restored) !== 'processing') return null;
+    const parsed = restored?.start ? new Date(restored.start).getTime() : NaN;
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  });
   const summaryStatusRef = useRef<SummaryStatus>(summaryStatus);
   summaryStatusRef.current = summaryStatus;
   const mountedRef = useRef(true);
@@ -341,6 +346,14 @@ export function useSummaryGeneration({
     });
     const status = restoredSummaryStatus(initialSummary);
     setSummaryStatus(status);
+    if (status === 'processing') {
+      const startedAtMs = initialSummary.start ? new Date(initialSummary.start).getTime() : NaN;
+      if (Number.isFinite(startedAtMs)) {
+        setSummaryStartedAt(startedAtMs);
+      } else {
+        setSummaryStartedAt((prev) => prev ?? Date.now());
+      }
+    }
     setSummaryError(status === 'error'
       ? initialSummary.error || '摘要生成失败，请重试。'
       : null);
@@ -375,6 +388,7 @@ export function useSummaryGeneration({
     setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
     setSummaryError(null);
     setSummaryProgressLabel('正在准备生成摘要…（模型思考中，请稍候…）');
+    setSummaryStartedAt(Date.now());
 
     try {
       if (!transcriptText.trim()) {
@@ -690,6 +704,7 @@ export function useSummaryGeneration({
     summaryError,
     summaryTiming,
     summaryProgressLabel,
+    summaryStartedAt,
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,

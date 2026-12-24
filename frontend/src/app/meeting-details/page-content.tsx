@@ -459,6 +459,7 @@ export default function PageContent({
               summaryStatus={summaryGeneration.summaryStatus}
               summaryTiming={summaryGeneration.summaryTiming}
               summaryProgressLabel={summaryGeneration.summaryProgressLabel}
+              summaryStartedAt={summaryGeneration.summaryStartedAt}
               modelSlot={modelSlot}
               transcripts={meetingData.transcripts}
               modelConfig={modelConfig}

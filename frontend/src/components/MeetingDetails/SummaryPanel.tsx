@@ -39,6 +39,7 @@ interface SummaryPanelProps {
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   summaryTiming?: SummaryTiming | null;
   summaryProgressLabel?: string | null;
+  summaryStartedAt?: number | null;
   modelSlot?: ReactNode;
   transcripts: Transcript[];
   modelConfig: ModelConfig;
@@ -73,6 +74,7 @@ export function SummaryPanel({
   summaryStatus,
   summaryTiming,
   summaryProgressLabel,
+  summaryStartedAt,
   modelSlot,
   transcripts,
   modelConfig,
@@ -219,6 +221,22 @@ export function SummaryPanel({
   };
 
   const isSummaryLoading = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+  const [elapsedSeconds, setElapsedSeconds] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isSummaryLoading || summaryStartedAt == null) {
+      setElapsedSeconds(null);
+      return;
+    }
+    const updateElapsed = () => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - summaryStartedAt) / 1000)));
+    };
+    updateElapsed();
+    const timer = setInterval(updateElapsed, 1000);
+    return () => clearInterval(timer);
+  }, [isSummaryLoading, summaryStartedAt]);
+
+  const elapsedLabel = isSummaryLoading ? formatDurationSeconds(elapsedSeconds) : null;
   const hasSummary = hasVisibleSummaryContent(aiSummary);
   const completedAtLabel = formatLocalDateTime(summaryTiming?.end);
   const durationLabel = formatDurationSeconds(resolveSummaryDurationSeconds(summaryTiming));
@@ -305,6 +323,12 @@ export function SummaryPanel({
           <div className="text-center max-w-md">
             <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary mb-4"></div>
             <p className="text-muted-foreground">正在生成 AI 摘要…</p>
+            {elapsedLabel && (
+              <p className="mt-2 flex items-center justify-center gap-1 text-xs text-muted-foreground">
+                <Clock className="w-3 h-3" />
+                已耗时：{elapsedLabel}
+              </p>
+            )}
             {summaryProgressLabel && (
               <p className="mt-2 text-xs text-foreground/80 leading-relaxed">{summaryProgressLabel}</p>
             )}
