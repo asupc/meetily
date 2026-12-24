@@ -18,6 +18,17 @@ import {
   hasDownloadingModel,
   type ModelWithStatus,
 } from '@/lib/transcription-model-readiness';
+import {
+  buildQwenAsrContextPrompt,
+  loadQwenAsrPreferences,
+  syncQwenAsrPreferencesToStore,
+  type QwenAsrHealth,
+} from '@/lib/qwen-asr-preferences';
+import { loadRecordingDraft } from '@/lib/recording-draft';
+import {
+  buildEffectiveVocabulary,
+  loadTerminologyPreferences,
+} from '@/lib/terminology-preferences';
 import { toast } from 'sonner';
 
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE = t('error.transcriptionRuntimeInit');
@@ -116,24 +127,91 @@ export function useRecordingStart(
     }
   }, [getTranscriptionProvider]);
 
-  // Non-blocking notice when starting without a ready transcription model.
-  const notifyIfAudioOnlyMode = useCallback(async () => {
-    const modelReady = await checkTranscriptionModelReady();
-    if (modelReady) return;
+  // Sync current meeting draft + terminology into Rust for live Qwen3-ASR contextual biasing,
+  // and only show a non-blocking fallback notice when live transcription IS enabled but unavailable.
+  const prepareLiveTranscriptionBeforeStart = useCallback(async () => {
+    try {
+      const prefs = await invoke<{ live_transcription?: boolean }>('get_recording_preferences');
+      if (!prefs?.live_transcription) {
+        // Pure audio-only mode requested by user — no live model readiness warning needed.
+        return;
+      }
 
-    const isDownloading = await checkIfModelDownloading();
-    if (isDownloading) {
-      toast.info('已进入纯录音模式', {
-        description: '转录模型正在下载中，录音结束后可在会议详情中选择模型转录。',
-        duration: 5000,
-      });
-    } else {
-      toast.info('已进入纯录音模式', {
-        description: '当前未下载转录模型，本次仅保存录音，结束后可选择模型进行转录。',
-        duration: 5000,
-      });
+      const provider = await getTranscriptionProvider();
+      if (provider === 'qwen_asr') {
+        const qwenPrefs = loadQwenAsrPreferences();
+        await syncQwenAsrPreferencesToStore(qwenPrefs);
+
+        // Push current workbench draft & terminology to Rust so Qwen3-ASR biases live chunks
+        try {
+          const [draft, globalTerm] = await Promise.all([
+            Promise.resolve(loadRecordingDraft()),
+            loadTerminologyPreferences(),
+          ]);
+          const effectiveIndustries =
+            draft.selectedIndustries.length > 0
+              ? draft.selectedIndustries
+              : globalTerm.selectedIndustries;
+          const effectiveCustomTerms = draft.customTerms.trim() || globalTerm.customTerms;
+          const { industryNames, vocabulary } = buildEffectiveVocabulary({
+            selectedIndustries: effectiveIndustries,
+            customTerms: effectiveCustomTerms,
+            autoProofreadAfterTranscription: globalTerm.autoProofreadAfterTranscription,
+          });
+          const meetingContext = [draft.title.trim(), draft.topics.trim(), draft.background.trim()]
+            .filter(Boolean)
+            .join('\n');
+          const contextPrompt = buildQwenAsrContextPrompt({
+            meetingContext,
+            industryNames,
+            vocabularyTerms: vocabulary,
+          });
+          await invoke('set_live_asr_context_command', {
+            context: contextPrompt || null,
+          });
+        } catch (ctxErr) {
+          console.warn('Failed to sync live Qwen3-ASR context before start:', ctxErr);
+        }
+
+        try {
+          const health = await invoke<QwenAsrHealth>('check_qwen_asr_health_command', {
+            endpoint: qwenPrefs.endpoint,
+          });
+          if (health.ready) return;
+          toast.info('已自动回退为纯录音模式', {
+            description: health.loading
+              ? '本地 Qwen3-ASR 模型正在加载中，本次将先保存录音，结束后可自动或手动转录。'
+              : `本地 Qwen3-ASR 服务未就绪（${health.error || '请检查设置'}），本次将先保存录音。`,
+            duration: 6000,
+          });
+        } catch {
+          toast.info('已自动回退为纯录音模式', {
+            description: '本地 Qwen3-ASR 服务尚未启动，可前往「设置 → 转录」启动服务；本次录音结束后仍可自动或手动转录。',
+            duration: 6000,
+          });
+        }
+        return;
+      }
+
+      const modelReady = await checkTranscriptionModelReady();
+      if (modelReady) return;
+
+      const isDownloading = await checkIfModelDownloading();
+      if (isDownloading) {
+        toast.info('已进入纯录音模式', {
+          description: '转录模型正在下载中，录音结束后可在会议详情中选择模型转录。',
+          duration: 5000,
+        });
+      } else {
+        toast.info('已进入纯录音模式', {
+          description: '当前未下载转录模型，本次仅保存录音，结束后可选择模型进行转录。',
+          duration: 5000,
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to preflight live transcription readiness:', error);
     }
-  }, [checkTranscriptionModelReady, checkIfModelDownloading]);
+  }, [getTranscriptionProvider, checkTranscriptionModelReady, checkIfModelDownloading]);
 
   // Handle manual recording start (from button click)
   const handleRecordingStart = useCallback(async () => {
@@ -145,8 +223,8 @@ export function useRecordingStart(
     try {
       console.log('handleRecordingStart called - checking selected transcription model status');
 
-      // Allow recording even if no transcription model is downloaded yet.
-      await notifyIfAudioOnlyMode();
+      // Allow recording even if no transcription model/service is ready yet.
+      await prepareLiveTranscriptionBeforeStart();
 
       const randomTitle = generateMeetingTitle();
       setMeetingTitle(randomTitle);
@@ -201,7 +279,7 @@ export function useRecordingStart(
     } finally {
       isStartingRef.current = false;
     }
-  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, notifyIfAudioOnlyMode, selectedDevices, setStatus]);
+  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, prepareLiveTranscriptionBeforeStart, selectedDevices, setStatus]);
 
   // Check for autoStartRecording flag and start recording automatically
   useEffect(() => {
@@ -213,8 +291,8 @@ export function useRecordingStart(
           setIsAutoStarting(true);
           sessionStorage.removeItem('autoStartRecording'); // Clear the flag
 
-          // Allow recording even if no transcription model is downloaded yet.
-          await notifyIfAudioOnlyMode();
+          // Allow recording even if no transcription model/service is ready yet.
+          await prepareLiveTranscriptionBeforeStart();
 
           // Start the actual backend recording
           try {
@@ -273,7 +351,7 @@ export function useRecordingStart(
     setIsRecording,
     clearTranscripts,
     setIsMeetingActive,
-    notifyIfAudioOnlyMode,
+    prepareLiveTranscriptionBeforeStart,
     setStatus,
   ]);
 
@@ -288,8 +366,8 @@ export function useRecordingStart(
       console.log('Direct start from sidebar - checking selected transcription model status');
       setIsAutoStarting(true);
 
-      // Allow recording even if no transcription model is downloaded yet.
-      await notifyIfAudioOnlyMode();
+      // Allow recording even if no transcription model/service is ready yet.
+      await prepareLiveTranscriptionBeforeStart();
 
       try {
         // Generate meeting title
@@ -349,7 +427,7 @@ export function useRecordingStart(
     setIsRecording,
     clearTranscripts,
     setIsMeetingActive,
-    notifyIfAudioOnlyMode,
+    prepareLiveTranscriptionBeforeStart,
     setStatus,
   ]);
 

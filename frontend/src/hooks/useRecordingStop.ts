@@ -17,6 +17,22 @@ import {
   loadRecordingDraft,
   persistRecordingDraftToMeeting,
 } from '@/lib/recording-draft';
+import {
+  buildQwenAsrContextPrompt,
+  loadQwenAsrPreferences,
+} from '@/lib/qwen-asr-preferences';
+import {
+  buildEffectiveVocabulary,
+  loadTerminologyPreferences,
+} from '@/lib/terminology-preferences';
+import {
+  composeProofreadMeetingContext,
+  hasMeetingTerminology,
+  readMeetingTerminology,
+  readSummaryContext,
+} from '@/lib/meeting-notes';
+import { loadWorkflowPreferences } from '@/lib/workflow-preferences';
+import { runPostTranscriptionPipeline } from '@/lib/post-transcription-pipeline';
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
@@ -43,15 +59,8 @@ function clearLastRecordingSessionStorage() {
 }
 
 async function shouldAutoTranscribeAfterRecording(): Promise<boolean> {
-  try {
-    const { Store } = await import('@tauri-apps/plugin-store');
-    const store = await Store.load('preferences.json');
-    const value = await store.get<boolean>('auto_transcribe_after_recording');
-    return value !== false;
-  } catch (error) {
-    console.warn('Failed to read auto_transcribe_after_recording preference, defaulting to true:', error);
-    return true;
-  }
+  const workflowPrefs = await loadWorkflowPreferences();
+  return workflowPrefs.autoTranscribeAfterRecording;
 }
 
 /**
@@ -409,9 +418,53 @@ export function useRecordingStop(
               setStatus(RecordingStatus.PROCESSING_TRANSCRIPTS, '录音已保存，正在转录…');
               try {
                 if (!folderPath) throw new Error('未找到本次录音的保存目录。');
+
+                const [transcriptConfig, globalTerm, meetingTerm, summaryCtx] = await Promise.all([
+                  invoke<{ provider?: string; model?: string } | null>('api_get_transcript_config').catch(() => null),
+                  loadTerminologyPreferences(),
+                  readMeetingTerminology(meetingId).catch(() => null),
+                  readSummaryContext(meetingId).catch(() => null),
+                ]);
+
+                const qwenPrefs = loadQwenAsrPreferences();
+                const useQwenAsr =
+                  transcriptConfig?.provider === 'qwen_asr' ||
+                  (!transcriptConfig?.provider && qwenPrefs.preferredEngine === 'qwen_asr');
+
+                const selectedLanguage =
+                  typeof window !== 'undefined' ? localStorage.getItem('primaryLanguage') : null;
+                const languageArg =
+                  selectedLanguage && selectedLanguage !== 'auto' && selectedLanguage !== 'auto-translate'
+                    ? selectedLanguage
+                    : null;
+
+                let contextPrompt: string | null = null;
+                if (useQwenAsr) {
+                  const effectiveTerm =
+                    meetingTerm && hasMeetingTerminology(meetingTerm)
+                      ? {
+                          ...globalTerm,
+                          selectedIndustries: meetingTerm.selectedIndustries,
+                          customTerms: meetingTerm.customTerms,
+                        }
+                      : globalTerm;
+                  const { industryNames, vocabulary } = buildEffectiveVocabulary(effectiveTerm);
+                  const builtContext = buildQwenAsrContextPrompt({
+                    meetingContext: summaryCtx ? composeProofreadMeetingContext(summaryCtx) : '',
+                    industryNames,
+                    vocabularyTerms: vocabulary,
+                  });
+                  contextPrompt = builtContext.trim() ? builtContext : null;
+                }
+
                 const result = await invoke<{ segments_count: number }>('transcribe_saved_recording', {
                   meetingId,
                   meetingFolderPath: folderPath,
+                  language: languageArg,
+                  provider: useQwenAsr ? 'qwen_asr' : (transcriptConfig?.provider || null),
+                  model: useQwenAsr ? qwenPrefs.modelId : (transcriptConfig?.model || null),
+                  qwenAsrEndpoint: useQwenAsr ? qwenPrefs.endpoint : null,
+                  contextPrompt,
                 });
                 transcriptCount = result.segments_count;
               } catch (error) {
@@ -458,15 +511,52 @@ export function useRecordingStop(
             }
           }
 
+          // Run post-transcription automation pipeline:
+          // 1) Automatic LLM terminology calibration (if enabled)
+          // 2) Automatic AI summary generation (if enabled, using calibrated transcripts)
+          let pipelineResult = null;
+          if (transcriptCount > 0) {
+            pipelineResult = await runPostTranscriptionPipeline({
+              meetingId,
+              segmentsCount: transcriptCount,
+              onStageChange: (_stage, message) => {
+                setStatus(RecordingStatus.PROCESSING_TRANSCRIPTS, message);
+              },
+            });
+
+            if (pipelineResult.proofreadError) {
+              toast.warning('自动术语校准未完成', {
+                description: `${pipelineResult.proofreadError}。进入会议详情后可手动重新校准。`,
+              });
+            }
+          }
+
           // Mark as completed
           setStatus(RecordingStatus.COMPLETED);
 
           // Show success toast with navigation option
-          const toastDescription = transcriptCount > 0
+          let toastDescription = transcriptCount > 0
             ? `已保存 ${transcriptCount} 条转录。`
             : (!wasLiveTranscription && !autoTranscribeAfterRecording)
               ? '录音文件已保存到会议笔记，进入会议详情后可播放或选择模型转录。'
               : '本次会议没有生成转录。';
+
+          if (transcriptCount > 0 && pipelineResult) {
+            const extras: string[] = [];
+            if (pipelineResult.proofreadSucceeded) {
+              extras.push(
+                pipelineResult.proofreadUpdatedSegments > 0
+                  ? `已自动校准 ${pipelineResult.proofreadUpdatedSegments} 条术语`
+                  : '术语校准已完成'
+              );
+            }
+            if (pipelineResult.summaryStarted) {
+              extras.push('正在后台自动生成摘要');
+            }
+            if (extras.length > 0) {
+              toastDescription = `已保存 ${transcriptCount} 条转录（${extras.join('，')}）。`;
+            }
+          }
 
           toast.success('录音已保存！', {
             description: toastDescription,

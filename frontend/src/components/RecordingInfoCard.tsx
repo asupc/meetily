@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { invoke } from '@tauri-apps/api/core';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
@@ -19,8 +20,10 @@ import { Button } from '@/components/ui/button';
 import { selectReferenceFiles } from '@/lib/meeting-notes';
 import {
   INDUSTRY_PRESETS,
+  buildEffectiveVocabulary,
   loadTerminologyPreferences,
 } from '@/lib/terminology-preferences';
+import { buildQwenAsrContextPrompt } from '@/lib/qwen-asr-preferences';
 import {
   EMPTY_RECORDING_DRAFT,
   RecordingMeetingDraft,
@@ -69,6 +72,40 @@ export function RecordingInfoCard({ isRecording, isPaused }: RecordingInfoCardPr
       cancelled = true;
     };
   }, []);
+
+  // Debounce-sync current meeting topic/background/terminology into Rust so live
+  // Qwen3-ASR transcription can use the latest context immediately.
+  useEffect(() => {
+    if (!initialized) return;
+    const timer = setTimeout(() => {
+      const { industryNames, vocabulary } = buildEffectiveVocabulary({
+        selectedIndustries: draft.selectedIndustries,
+        customTerms: draft.customTerms,
+        autoProofreadAfterTranscription: true,
+      });
+      const meetingContext = [draft.title.trim(), draft.topics.trim(), draft.background.trim()]
+        .filter(Boolean)
+        .join('\n');
+      const prompt = buildQwenAsrContextPrompt({
+        meetingContext,
+        industryNames,
+        vocabularyTerms: vocabulary,
+      });
+      void invoke('set_live_asr_context_command', {
+        context: prompt || null,
+      }).catch(() => {
+        // Ignore outside Tauri
+      });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [
+    initialized,
+    draft.title,
+    draft.topics,
+    draft.background,
+    draft.selectedIndustries,
+    draft.customTerms,
+  ]);
 
   const updateDraft = (updater: (prev: RecordingMeetingDraft) => RecordingMeetingDraft) => {
     setDraft((prev) => {
