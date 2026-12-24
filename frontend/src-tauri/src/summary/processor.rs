@@ -4,6 +4,10 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use reqwest::Client;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use log::{error, info, warn};
 
@@ -204,7 +208,31 @@ fn build_combine_summary_user_prompt(combined_text: &str) -> String {
 }
 /// Minimum transcript character count before enabling two-stage fact extraction
 /// on cloud LLMs (DeepSeek, MiniMax, OpenAI, Claude, etc.).
-const CLOUD_TWO_STAGE_MIN_CHARS: usize = 1800;
+const CLOUD_TWO_STAGE_MIN_CHARS: usize = 1_800;
+
+/// Transcript character count above which cloud LLMs automatically switch to
+/// parallel chunked Stage-1 extraction so long meetings never hit single-request timeouts.
+const CLOUD_CHUNK_THRESHOLD_CHARS: usize = 12_000;
+
+/// Target character count per cloud Stage-1 chunk (~25-30 min of dense speech).
+const CLOUD_CHUNK_TARGET_CHARS: usize = 9_500;
+
+/// Smaller fallback chunk size when a single-pass cloud Stage-1 call times out
+/// or hits a model context limit.
+const CLOUD_CHUNK_FALLBACK_CHARS: usize = 6_000;
+
+/// Character overlap between consecutive cloud chunks to preserve cross-boundary topics.
+const CLOUD_CHUNK_OVERLAP_CHARS: usize = 450;
+
+/// Maximum concurrent Stage-1 chunk requests for cloud LLMs.
+const CLOUD_CHUNK_CONCURRENCY: usize = 3;
+
+/// If combined Stage-1 chunk extractions exceed this length, run an intermediate
+/// merge pass so Stage-2 final report rendering stays fast and well within timeout.
+const CLOUD_MERGE_THRESHOLD_CHARS: usize = 24_000;
+
+/// Maximum characters per batch during intermediate Stage-1 extraction merging.
+const CLOUD_MERGE_BATCH_CHARS: usize = 16_000;
 
 fn build_cloud_fact_extraction_system_prompt() -> String {
     format!(
@@ -240,6 +268,77 @@ fn build_cloud_fact_extraction_user_prompt(transcript: &str, custom_prompt: &str
     prompt.push_str("
 </transcript>");
     prompt
+}
+
+fn build_cloud_chunk_extraction_user_prompt(
+    chunk: &str,
+    chunk_index: usize,
+    total_chunks: usize,
+    custom_prompt: &str,
+) -> String {
+    let mut prompt = String::new();
+    let reference_digest = chunk_reference_digest(custom_prompt);
+    if !reference_digest.is_empty() {
+        prompt.push_str(
+            "以下是会前录入的会议主题、背景与行业术语参考，请优先用它校正转录中的同音字、短读与行业简称：
+<user_context>
+",
+        );
+        prompt.push_str(&reference_digest);
+        prompt.push_str("
+</user_context>
+
+");
+    }
+    prompt.push_str(&format!(
+        "这是整场会议转录的第 {chunk_index}/{total_chunks} 段。请严格按时间轴与子议题高密度梳理本段涉及的全部事实、系统/接口细节、已达成结论、行动项、待确认问题、排期红线及关键原话（保留 `[MM:SS]` 时间戳），去除无意义寒暄与重复口水话，不要臆造本段未提及的内容：
+<transcript_segment index=\"{chunk_index}\" total=\"{total_chunks}\">
+"
+    ));
+    prompt.push_str(chunk);
+    prompt.push_str("
+</transcript_segment>");
+    prompt
+}
+
+fn build_cloud_merge_extraction_system_prompt() -> String {
+    format!(
+        r#"你是一名资深会议纪要架构师。你的任务是将同一场超长会议多个连续时间段的【分段事实梳理】合并精简为一份连贯、无重复、高密度的全量事实底座，供最终模板渲染使用。
+
+**必须遵守：**
+1. {CHINESE_BASE_SUMMARY_INSTRUCTION}
+2. 按时间轴整合相邻段落中的同一议题，合并起止时间戳（如 `🕒 12:00 – 28:40`），消除段落重叠造成的重复表述。
+3. **保留全部硬事实**：完整保留所有系统/模块名、接口增删清单、流程闭环、字段名、关键数值、负责人、排期节点、已拍板决议、待办、待确认风险及代表性原话。
+4. 仅删除重复客套和冗余过渡句，不要输出思考过程或元评论。"#
+    )
+}
+
+fn build_cloud_merge_extraction_user_prompt(
+    combined_extractions: &str,
+    batch_index: usize,
+    total_batches: usize,
+) -> String {
+    format!(
+        "请合并整理以下连续分段的事实梳理（合并批次 {batch_index}/{total_batches}），保留完整时间轴、技术细节、结论与行动项：
+<segment_extractions>
+{combined_extractions}
+</segment_extractions>"
+    )
+}
+
+fn is_retryable_length_or_timeout_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("超时")
+        || lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower.contains("context length")
+        || lower.contains("maximum context")
+        || lower.contains("too many tokens")
+        || lower.contains("token limit")
+        || lower.contains("http 413")
+        || lower.contains("http 504")
+        || lower.contains("http 524")
+        || lower.contains("payload too large")
 }
 
 fn build_final_report_system_prompt(
@@ -283,6 +382,120 @@ pub fn rough_token_count(s: &str) -> usize {
 ///
 /// # Returns
 /// Vector of text chunks with smart word-boundary splitting
+/// Finds the best clean split byte offset inside `slice` whose prefix has strictly
+/// more than `min_chars` characters, preferring:
+/// 1. Newline boundaries (keeps `[MM:SS]` timestamped transcript lines intact)
+/// 2. Chinese / English sentence endings (`。`, `！`, `？`, `. `, `! `, `? `)
+/// 3. ASCII whitespace
+fn find_clean_chunk_boundary(slice: &str, min_chars: usize) -> Option<usize> {
+    let fits = |end_byte: usize| slice[..end_byte].chars().count() > min_chars;
+
+    // 1. Prefer newline boundary
+    if let Some(idx) = slice.rfind('\n') {
+        let end = idx + 1;
+        if fits(end) {
+            return Some(end);
+        }
+    }
+
+    // 2. Prefer sentence boundary (Chinese or English)
+    let mut best_sentence: Option<usize> = None;
+    for punct in ['。', '！', '？'] {
+        if let Some(idx) = slice.rfind(punct) {
+            let end = idx + punct.len_utf8();
+            if fits(end) && best_sentence.is_none_or(|b| end > b) {
+                best_sentence = Some(end);
+            }
+        }
+    }
+    for sep in [". ", "! ", "? "] {
+        if let Some(idx) = slice.rfind(sep) {
+            let end = idx + sep.len();
+            if fits(end) && best_sentence.is_none_or(|b| end > b) {
+                best_sentence = Some(end);
+            }
+        }
+    }
+    if best_sentence.is_some() {
+        return best_sentence;
+    }
+
+    // 3. Fallback to space boundary
+    if let Some(idx) = slice.rfind(' ') {
+        let end = idx + 1;
+        if fits(end) {
+            return Some(end);
+        }
+    }
+
+    None
+}
+
+/// Splits transcript text directly by character budget with clean line/sentence
+/// boundaries and overlap, suitable for long Chinese/multilingual transcripts.
+pub fn chunk_transcript_by_chars(
+    text: &str,
+    chunk_size_chars: usize,
+    overlap_chars: usize,
+) -> Vec<String> {
+    if text.is_empty() || chunk_size_chars == 0 {
+        return vec![];
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let total_chars = chars.len();
+    if total_chars <= chunk_size_chars {
+        return vec![text.to_string()];
+    }
+
+    // Precompute byte offsets for O(1) char-to-byte indexing
+    let mut char_byte_offsets = Vec::with_capacity(total_chars + 1);
+    let mut offset = 0usize;
+    for ch in &chars {
+        char_byte_offsets.push(offset);
+        offset += ch.len_utf8();
+    }
+    char_byte_offsets.push(offset);
+
+    let effective_overlap = overlap_chars.min(chunk_size_chars / 3);
+    let mut chunks = Vec::new();
+    let mut start_char = 0usize;
+
+    while start_char < total_chars {
+        let end_char = (start_char + chunk_size_chars).min(total_chars);
+        let start_byte = char_byte_offsets[start_char];
+        let mut end_byte = char_byte_offsets[end_char];
+        let mut emitted_end_char = end_char;
+
+        if end_char < total_chars {
+            let slice = &text[start_byte..end_byte];
+            // Avoid tiny fragments: require boundary after at least max(overlap, 35% of window)
+            let min_boundary_chars = effective_overlap.max(chunk_size_chars / 3);
+            if let Some(boundary) = find_clean_chunk_boundary(slice, min_boundary_chars)
+                .or_else(|| find_clean_chunk_boundary(slice, effective_overlap))
+            {
+                end_byte = start_byte + boundary;
+                emitted_end_char = start_char + slice[..boundary].chars().count();
+            }
+        }
+
+        let segment = text[start_byte..end_byte].trim();
+        if !segment.is_empty() {
+            chunks.push(segment.to_string());
+        }
+
+        if emitted_end_char >= total_chars {
+            break;
+        }
+
+        start_char = emitted_end_char
+            .saturating_sub(effective_overlap)
+            .max(start_char + 1);
+    }
+
+    chunks
+}
+
 pub fn chunk_text(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -> Vec<String> {
     info!(
         "Chunking text with token-based chunk_size: {} and overlap: {}",
@@ -319,18 +532,10 @@ pub fn chunk_text(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -
         let start_byte: usize = chars[..start_char].iter().map(|c| c.len_utf8()).sum();
         let mut end_byte: usize = chars[..end_char].iter().map(|c| c.len_utf8()).sum();
 
-        // Try to break at sentence or word boundary for cleaner chunks
+        // Try to break at newline, Chinese/English sentence boundary, or word boundary
         if end_char < total_chars {
             let slice = &text[start_byte..end_byte];
-            let sentence_boundary = slice.rfind(". ").map(|index| index + 2);
-            let word_boundary = slice.rfind(' ').map(|index| index + 1);
-            let boundary = sentence_boundary
-                .filter(|end| slice[..*end].chars().count() > overlap_chars)
-                .or_else(|| {
-                    word_boundary.filter(|end| slice[..*end].chars().count() > overlap_chars)
-                });
-
-            if let Some(boundary) = boundary {
+            if let Some(boundary) = find_clean_chunk_boundary(slice, overlap_chars) {
                 end_byte = start_byte + boundary;
                 emitted_end_char = start_char + slice[..boundary].chars().count();
             }
@@ -373,6 +578,313 @@ pub(crate) struct GeneratedMeetingSummary {
     pub draft_markdown: String,
     pub successful_chunk_count: i64,
     pub reasoning_stripped: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_cloud_chunked_fact_extraction(
+    client: &Client,
+    provider: &LLMProvider,
+    model_name: &str,
+    api_key: &str,
+    text: &str,
+    custom_prompt: &str,
+    chunk_size_chars: usize,
+    ollama_endpoint: Option<&str>,
+    custom_openai_endpoint: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    app_data_dir: Option<&PathBuf>,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<(String, i64, bool), String> {
+    let chunks = chunk_transcript_by_chars(text, chunk_size_chars, CLOUD_CHUNK_OVERLAP_CHARS);
+    let num_chunks = chunks.len();
+    info!(
+        "Running parallel cloud Stage-1 fact extraction: {} chars -> {} chunks (target={} chars, concurrency={})",
+        text.chars().count(),
+        num_chunks,
+        chunk_size_chars,
+        CLOUD_CHUNK_CONCURRENCY
+    );
+
+    let extract_system = Arc::new(build_cloud_fact_extraction_system_prompt());
+    let semaphore = Arc::new(Semaphore::new(CLOUD_CHUNK_CONCURRENCY));
+    let chunk_max_tokens = max_tokens.or(Some(4096));
+
+    let mut join_set: JoinSet<Result<(usize, String, bool), String>> = JoinSet::new();
+
+    for (index, chunk) in chunks.into_iter().enumerate() {
+        let permit_sem = Arc::clone(&semaphore);
+        let client_owned = client.clone();
+        let provider_owned = provider.clone();
+        let model_owned = model_name.to_string();
+        let api_key_owned = api_key.to_string();
+        let system_owned = Arc::clone(&extract_system);
+        let user_prompt = build_cloud_chunk_extraction_user_prompt(
+            &chunk,
+            index + 1,
+            num_chunks,
+            custom_prompt,
+        );
+        let ollama_owned = ollama_endpoint.map(str::to_string);
+        let custom_endpoint_owned = custom_openai_endpoint.map(str::to_string);
+        let app_data_owned = app_data_dir.cloned();
+        let cancel_owned = cancellation_token.cloned();
+
+        join_set.spawn(async move {
+            let _permit = if let Some(ref token) = cancel_owned {
+                tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Err("Summary generation was cancelled".to_string()),
+                    permit = permit_sem.acquire_owned() => permit.map_err(|_| "Concurrency semaphore closed".to_string())?,
+                }
+            } else {
+                permit_sem
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| "Concurrency semaphore closed".to_string())?
+            };
+
+            let mut chunk_reasoning_stripped = false;
+            for attempt in 1..=MAX_CHUNK_ATTEMPTS {
+                if cancel_owned.as_ref().is_some_and(CancellationToken::is_cancelled) {
+                    return Err("Summary generation was cancelled".to_string());
+                }
+
+                let res = generate_summary(
+                    &client_owned,
+                    &provider_owned,
+                    &model_owned,
+                    &api_key_owned,
+                    &system_owned,
+                    &user_prompt,
+                    ollama_owned.as_deref(),
+                    custom_endpoint_owned.as_deref(),
+                    chunk_max_tokens,
+                    temperature,
+                    top_p,
+                    app_data_owned.as_ref(),
+                    cancel_owned.as_ref(),
+                )
+                .await;
+
+                match res {
+                    Ok(completion) => {
+                        let cleaned = clean_llm_markdown_detailed(&completion.content);
+                        chunk_reasoning_stripped |=
+                            completion.reasoning_stripped || cleaned.reasoning_stripped;
+                        if let Err(validation_err) =
+                            require_visible_markdown("分段事实梳理", &cleaned)
+                        {
+                            if should_retry_chunk_failure(attempt, cancel_owned.as_ref()) {
+                                warn!(
+                                    "Cloud chunk {}/{} validation failed on attempt {}: {}; retrying",
+                                    index + 1,
+                                    num_chunks,
+                                    attempt,
+                                    validation_err
+                                );
+                                tokio::time::sleep(Duration::from_millis(1200)).await;
+                                continue;
+                            }
+                            return Err(format!(
+                                "长转录第 {}/{} 段梳理失败：{}",
+                                index + 1,
+                                num_chunks,
+                                validation_err
+                            ));
+                        }
+                        info!(
+                            "✓ Cloud Stage-1 chunk {}/{} completed ({} chars)",
+                            index + 1,
+                            num_chunks,
+                            cleaned.markdown.chars().count()
+                        );
+                        return Ok((index, cleaned.markdown, chunk_reasoning_stripped));
+                    }
+                    Err(_) if cancel_owned.as_ref().is_some_and(CancellationToken::is_cancelled) => {
+                        return Err("Summary generation was cancelled".to_string());
+                    }
+                    Err(err) if should_retry_chunk_failure(attempt, cancel_owned.as_ref()) => {
+                        warn!(
+                            "Cloud chunk {}/{} failed on attempt {}/{}: {}; retrying",
+                            index + 1,
+                            num_chunks,
+                            attempt,
+                            MAX_CHUNK_ATTEMPTS,
+                            err
+                        );
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                    }
+                    Err(err) => {
+                        return Err(format!(
+                            "长转录第 {}/{} 段梳理失败（已重试 {} 次）：{}",
+                            index + 1,
+                            num_chunks,
+                            MAX_CHUNK_ATTEMPTS,
+                            err
+                        ));
+                    }
+                }
+            }
+
+            Err(format!("长转录第 {}/{} 段梳理失败", index + 1, num_chunks))
+        });
+    }
+
+    let mut ordered_results: Vec<Option<String>> = vec![None; num_chunks];
+    let mut any_reasoning_stripped = false;
+
+    while let Some(joined) = join_set.join_next().await {
+        match joined {
+            Ok(Ok((idx, markdown, stripped))) => {
+                ordered_results[idx] = Some(markdown);
+                any_reasoning_stripped |= stripped;
+            }
+            Ok(Err(err)) => {
+                join_set.abort_all();
+                return Err(err);
+            }
+            Err(join_err) => {
+                join_set.abort_all();
+                return Err(format!("分段梳理并发任务异常终止：{join_err}"));
+            }
+        }
+    }
+
+    let sections: Vec<String> = ordered_results
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, item)| {
+            item.map(|body| format!("### 分段梳理（第 {}/{} 段）
+{}", idx + 1, num_chunks, body))
+        })
+        .collect();
+
+    if sections.is_empty() {
+        return Err("分段事实梳理未生成有效内容".to_string());
+    }
+
+    let mut combined = sections.join("
+
+---
+
+");
+    if combined.chars().count() > CLOUD_MERGE_THRESHOLD_CHARS {
+        let (merged, merge_stripped) = reduce_cloud_extractions(
+            client,
+            provider,
+            model_name,
+            api_key,
+            sections,
+            ollama_endpoint,
+            custom_openai_endpoint,
+            max_tokens,
+            temperature,
+            top_p,
+            app_data_dir,
+            cancellation_token,
+        )
+        .await?;
+        combined = merged;
+        any_reasoning_stripped |= merge_stripped;
+    }
+
+    Ok((combined, num_chunks as i64, any_reasoning_stripped))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reduce_cloud_extractions(
+    client: &Client,
+    provider: &LLMProvider,
+    model_name: &str,
+    api_key: &str,
+    mut sections: Vec<String>,
+    ollama_endpoint: Option<&str>,
+    custom_openai_endpoint: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    app_data_dir: Option<&PathBuf>,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<(String, bool), String> {
+    let merge_system = build_cloud_merge_extraction_system_prompt();
+    let merge_max_tokens = max_tokens.or(Some(6144));
+    let mut any_reasoning_stripped = false;
+
+    for round in 1..=2 {
+        let total_chars: usize = sections.iter().map(|s| s.chars().count()).sum();
+        if total_chars <= CLOUD_MERGE_THRESHOLD_CHARS || sections.len() <= 1 {
+            break;
+        }
+
+        // Pack consecutive sections into batches bounded by CLOUD_MERGE_BATCH_CHARS
+        let mut batches: Vec<String> = Vec::new();
+        let mut current = String::new();
+        let mut current_chars = 0usize;
+        for sec in &sections {
+            let sec_chars = sec.chars().count();
+            if !current.is_empty() && current_chars + sec_chars > CLOUD_MERGE_BATCH_CHARS {
+                batches.push(std::mem::take(&mut current));
+                current_chars = 0;
+            }
+            if !current.is_empty() {
+                current.push_str("
+
+---
+
+");
+                current_chars += 7;
+            }
+            current.push_str(sec);
+            current_chars += sec_chars;
+        }
+        if !current.is_empty() {
+            batches.push(current);
+        }
+
+        let total_batches = batches.len();
+        info!(
+            "Reducing cloud Stage-1 extractions (round {}, {} chars -> {} merge batches)",
+            round, total_chars, total_batches
+        );
+
+        let mut next_sections = Vec::with_capacity(total_batches);
+        for (idx, batch) in batches.into_iter().enumerate() {
+            if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
+                return Err("Summary generation was cancelled".to_string());
+            }
+            let user_prompt =
+                build_cloud_merge_extraction_user_prompt(&batch, idx + 1, total_batches);
+            let completion = generate_summary(
+                client,
+                provider,
+                model_name,
+                api_key,
+                &merge_system,
+                &user_prompt,
+                ollama_endpoint,
+                custom_openai_endpoint,
+                merge_max_tokens,
+                temperature,
+                top_p,
+                app_data_dir,
+                cancellation_token,
+            )
+            .await?;
+            let cleaned = clean_llm_markdown_detailed(&completion.content);
+            any_reasoning_stripped |= completion.reasoning_stripped || cleaned.reasoning_stripped;
+            require_visible_markdown("分段合并梳理", &cleaned)?;
+            next_sections.push(cleaned.markdown);
+        }
+        sections = next_sections;
+    }
+
+    Ok((sections.join("
+
+---
+
+"), any_reasoning_stripped))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -508,16 +1020,42 @@ pub(crate) async fn generate_meeting_summary(
                     cleaned.markdown
                 };
             } else {
-                successful_chunk_count = 1;
-                // Cloud LLMs (DeepSeek, MiniMax, OpenAI, Claude, etc.): for substantial
-                // transcripts, run a dedicated Stage-1 full fact & topic extraction pass
-                // so middle-of-meeting details, technical specifics, and action items are
-                // not compressed away before final template rendering.
+                // Cloud LLMs (DeepSeek, MiniMax, OpenAI, Claude, etc.):
+                // - Very long transcripts (>= CLOUD_CHUNK_THRESHOLD_CHARS): automatically split
+                //   into line/sentence-aligned chunks and extract facts concurrently so no single
+                //   request blows context limits or times out.
+                // - Medium transcripts (CLOUD_TWO_STAGE_MIN_CHARS..CLOUD_CHUNK_THRESHOLD_CHARS):
+                //   run single-pass Stage-1 extraction; if it times out or hits context limits,
+                //   automatically fall back to smaller chunked extraction instead of retrying
+                //   the full raw transcript in Stage-2.
                 let is_cloud_provider = !matches!(provider, LLMProvider::Ollama | LLMProvider::BuiltInAI);
-                if is_cloud_provider && text.chars().count() >= CLOUD_TWO_STAGE_MIN_CHARS {
+                let text_char_count = text.chars().count();
+                if is_cloud_provider && text_char_count >= CLOUD_CHUNK_THRESHOLD_CHARS {
+                    let (extracted, chunks_done, chunk_stripped) =
+                        run_cloud_chunked_fact_extraction(
+                            client,
+                            provider,
+                            model_name,
+                            api_key,
+                            text,
+                            custom_prompt,
+                            CLOUD_CHUNK_TARGET_CHARS,
+                            ollama_endpoint,
+                            custom_openai_endpoint,
+                            max_tokens,
+                            temperature,
+                            top_p,
+                            app_data_dir,
+                            cancellation_token,
+                        )
+                        .await?;
+                    content_to_summarize = extracted;
+                    successful_chunk_count = chunks_done;
+                    stage_reasoning_stripped |= chunk_stripped;
+                } else if is_cloud_provider && text_char_count >= CLOUD_TWO_STAGE_MIN_CHARS {
                     info!(
                         "Running Stage-1 cloud fact extraction ({} chars) before final template report",
-                        text.chars().count()
+                        text_char_count
                     );
                     let extract_system = build_cloud_fact_extraction_system_prompt();
                     let extract_user = build_cloud_fact_extraction_user_prompt(text, custom_prompt);
@@ -552,17 +1090,51 @@ pub(crate) async fn generate_meeting_summary(
                             } else {
                                 warn!("Stage-1 cloud fact extraction returned empty content; falling back to raw transcript");
                             }
+                            successful_chunk_count = 1;
                         }
                         Err(err) => {
                             if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
                                 return Err("Summary generation was cancelled".to_string());
                             }
-                            warn!(
-                                "Stage-1 cloud fact extraction failed ({}); falling back to direct single-pass summary",
-                                err
-                            );
+                            if is_retryable_length_or_timeout_error(&err)
+                                && text_char_count > CLOUD_CHUNK_FALLBACK_CHARS
+                            {
+                                warn!(
+                                    "Stage-1 single-pass cloud extraction hit timeout/length limit ({}); switching to chunked extraction ({} chars/chunk)",
+                                    err, CLOUD_CHUNK_FALLBACK_CHARS
+                                );
+                                let (extracted, chunks_done, chunk_stripped) =
+                                    run_cloud_chunked_fact_extraction(
+                                        client,
+                                        provider,
+                                        model_name,
+                                        api_key,
+                                        text,
+                                        custom_prompt,
+                                        CLOUD_CHUNK_FALLBACK_CHARS,
+                                        ollama_endpoint,
+                                        custom_openai_endpoint,
+                                        max_tokens,
+                                        temperature,
+                                        top_p,
+                                        app_data_dir,
+                                        cancellation_token,
+                                    )
+                                    .await?;
+                                content_to_summarize = extracted;
+                                successful_chunk_count = chunks_done;
+                                stage_reasoning_stripped |= chunk_stripped;
+                            } else {
+                                warn!(
+                                    "Stage-1 cloud fact extraction failed ({}); falling back to direct single-pass summary",
+                                    err
+                                );
+                                successful_chunk_count = 1;
+                            }
                         }
                     }
+                } else {
+                    successful_chunk_count = 1;
                 }
             }
 
@@ -836,6 +1408,53 @@ chunk two");
         assert_eq!(resolve_cached_draft(Some("body"), Some("fr")), Some("body"));
         assert_eq!(resolve_cached_draft(Some("body"), Some("FR")), Some("body"));
         assert_eq!(resolve_cached_draft(Some("body"), Some("zz-unknown")), None);
+    }
+
+    #[test]
+    fn chunk_transcript_by_chars_prefers_newline_and_chinese_punctuation() {
+        let lines: Vec<String> = (0..20)
+            .map(|i| format!("[00:{i:02}] 讨论 MES 与 DRB 的接口对接细节，确认第 {i} 项字段定义。"))
+            .collect();
+        let text = lines.join("
+");
+        let chunks = chunk_transcript_by_chars(&text, 180, 30);
+
+        assert!(chunks.len() >= 3, "expected multiple chunks, got {}", chunks.len());
+        // First chunk should end cleanly at a full sentence / line ending
+        assert!(
+            chunks[0].ends_with('。'),
+            "chunk 0 did not end on clean Chinese punctuation/line boundary: {:?}",
+            chunks[0]
+        );
+        // Every line's unique marker must appear in at least one chunk
+        for i in 0..20 {
+            let marker = format!("第 {i} 项");
+            assert!(
+                chunks.iter().any(|c| c.contains(&marker)),
+                "missing marker {marker} across chunks"
+            );
+        }
+    }
+
+    #[test]
+    fn is_retryable_length_or_timeout_error_detects_timeout_and_context_limits() {
+        assert!(is_retryable_length_or_timeout_error("大模型请求在 480 秒后超时"));
+        assert!(is_retryable_length_or_timeout_error("HTTP 504 Gateway Timeout"));
+        assert!(is_retryable_length_or_timeout_error("This model's maximum context length is 65536 tokens"));
+        assert!(!is_retryable_length_or_timeout_error("HTTP 401 Unauthorized: invalid API key"));
+    }
+
+    #[test]
+    fn cloud_chunk_extraction_prompt_includes_segment_header_and_context() {
+        let prompt = build_cloud_chunk_extraction_user_prompt(
+            "[00:01] 讨论 DRB Hold 接口。",
+            2,
+            5,
+            "半导体 MES / DRB 集成",
+        );
+        assert!(prompt.contains("第 2/5 段"));
+        assert!(prompt.contains("半导体 MES / DRB 集成"));
+        assert!(prompt.contains("<transcript_segment index=\"2\" total=\"5\">"));
     }
 
 }

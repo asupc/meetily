@@ -568,7 +568,10 @@ impl SummaryService {
             }),
         };
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         let result = generate_meeting_summary(
             &client,
             &provider,
