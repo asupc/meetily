@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { RefreshCw, Globe, Loader2, AlertCircle, X, Cpu, Download, Play, Settings, FileText } from 'lucide-react';
+import { RefreshCw, Loader2, AlertCircle, X, Download, Play, Settings, FileText, Sparkles } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import {
   Dialog,
@@ -637,15 +637,30 @@ export function RetranscribeDialog({
     }
   };
 
+  const renderLanguageSelect = (className = 'h-8 text-xs') => (
+    <Select value={selectedLang} onValueChange={setSelectedLang}>
+      <SelectTrigger className={className}>
+        <SelectValue placeholder="选择语言" />
+      </SelectTrigger>
+      <SelectContent className="max-h-60">
+        {LANGUAGES.map((lang) => (
+          <SelectItem key={lang.code} value={lang.code}>
+            {lang.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[520px] max-h-[85vh] overflow-y-auto"
+        className="sm:max-w-[560px] max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden"
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+        <DialogHeader className="shrink-0 space-y-1 border-b border-border px-5 pt-4 pb-3">
+          <DialogTitle className="flex items-center gap-2 text-base">
             {phase === 'proofreading' ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin text-signal-ink" />
@@ -672,7 +687,7 @@ export function RetranscribeDialog({
               </>
             )}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs">
             {isProcessing
               ? isCancelling
                 ? '正在等待当前音频片段结束并释放模型，请稍候…'
@@ -680,12 +695,12 @@ export function RetranscribeDialog({
               : error
                 ? (hasExistingTranscripts ? '重新转录时发生错误' : '转录时发生错误')
                 : (hasExistingTranscripts
-                  ? '选择语言、语音模型及行业词表重新转录，新结果将覆盖当前转录内容'
-                  : '选择语言、语音模型及行业词表来转录本次录音')}
+                  ? '选择引擎、语言与行业词表，新结果将覆盖当前转录内容'
+                  : '选择引擎、语言与行业词表来转录本次录音')}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-3">
+        <div className="min-h-0 space-y-3.5 overflow-y-auto px-5 py-4">
           {!isProcessing && !error && busyOtherJob && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 space-y-2.5">
               <div className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
@@ -713,52 +728,49 @@ export function RetranscribeDialog({
           )}
 
           {!isProcessing && !error && (
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <Cpu className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm font-medium">转录引擎</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2">
+              <span className="block text-xs font-medium text-muted-foreground">转录引擎</span>
+              <div className="grid grid-cols-2 gap-1 rounded-[4px] border border-border bg-muted/50 p-1">
                 <button
                   type="button"
                   onClick={() => setAsrBackend('builtin')}
-                  className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                  title="Whisper / Parakeet"
+                  className={`h-8 rounded-[2px] px-2 text-xs font-medium transition-colors ${
                     asrBackend === 'builtin'
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
+                      ? 'bg-card text-foreground shadow-[inset_0_0_0_1px_hsl(var(--border)),inset_0_-2px_0_hsl(var(--primary))]'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  <div className="text-xs font-medium">内置模型</div>
-                  <div className="text-[11px] opacity-80">Whisper / Parakeet</div>
+                  内置模型 <span className="text-[11px] opacity-70">Whisper / Parakeet</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setAsrBackend('qwen_asr')}
-                  className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                  title="内置服务 · 上下文与术语感知"
+                  className={`h-8 rounded-[2px] px-2 text-xs font-medium transition-colors ${
                     asrBackend === 'qwen_asr'
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
+                      ? 'bg-card text-foreground shadow-[inset_0_0_0_1px_hsl(var(--border)),inset_0_-2px_0_hsl(var(--primary))]'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  <div className="text-xs font-medium">本地 Qwen3-ASR</div>
-                  <div className="text-[11px] opacity-80">内置服务 · 上下文与术语感知</div>
+                  本地 Qwen3-ASR
                 </button>
               </div>
               {asrBackend === 'qwen_asr' && (
-                <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2.5">
-                  <div className="flex items-center gap-2">
+                <div className="rounded-md border border-border bg-muted/30 p-2.5 space-y-2">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="text"
                       value={qwenAsrEndpoint}
                       onChange={(e) => setQwenAsrEndpoint(e.target.value)}
                       placeholder={DEFAULT_QWEN_ASR_ENDPOINT}
-                      className="flex-1 h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="flex-1 h-8 rounded-[3px] border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs shrink-0"
+                      className="h-8 px-2.5 text-xs shrink-0"
                       onClick={() => void handleRefreshQwenStatus()}
                       disabled={checkingQwenAsr}
                     >
@@ -771,78 +783,89 @@ export function RetranscribeDialog({
                   </div>
 
                   {qwenAsrHealth?.ready ? (
-                    <p className="text-xs text-emerald-700 dark:text-emerald-400">
-                      已就绪 · {qwenAsrHealth.model}（{qwenAsrHealth.device}）
+                    <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                      <span className="truncate">
+                        已就绪 · {qwenAsrHealth.model}（{qwenAsrHealth.device}）
+                      </span>
                     </p>
                   ) : qwenAsrHealth && !qwenAsrHealth.loading ? (
-                    <p className="text-xs text-red-600 dark:text-red-400">
+                    <p
+                      className="text-xs text-red-600 dark:text-red-400 line-clamp-2"
+                      title={qwenAsrHealth.error || '未知错误'}
+                    >
                       模型加载失败：{qwenAsrHealth.error || '未知错误'}
                     </p>
                   ) : qwenAsrHealth?.loading || qwenManagerStatus?.managed_running ? (
                     <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                      <span>
-                        模型正在加载到显存中（{qwenAsrHealth?.model || qwenModelId}），就绪后会自动更新…
+                      <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                      <span className="truncate">
+                        模型正在加载到显存中（{qwenAsrHealth?.model || qwenModelId}），就绪后自动更新…
                       </span>
                     </p>
                   ) : qwenManagerStatus?.busy_action ? (
                     <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                      <span>{qwenManagerStatus.status_message || '正在后台初始化或下载模型…'}</span>
- </p>
- ) : qwenManagerStatus?.venv_ready ? (
- <div className="space-y-2">
- <p className="text-xs text-amber-700 dark:text-amber-400">
- 内置 Qwen3-ASR 服务未运行，点击下方即可一键启动。
- </p>
- <div className="flex flex-wrap items-center gap-2">
- <Button
- type="button"
- size="sm"
- className="h-7 text-xs bg-primary hover:bg-primary/90 text-primary-foreground"
- onClick={() => void handleStartQwenServer()}
- disabled={startingQwenServer}
- >
- {startingQwenServer ? (
- <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
- ) : (
- <Play className="h-3.5 w-3.5 mr-1" />
- )}
- 立即启动服务
- </Button>
- <Button
- type="button"
- variant="outline"
- size="sm"
- className="h-7 text-xs"
- onClick={() => {
- onOpenChange(false);
- router.push('/settings?tab=Transcriptionmodels');
+                      <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                      <span className="truncate">
+                        {qwenManagerStatus.status_message || '正在后台初始化或下载模型…'}
+                      </span>
+                    </p>
+                  ) : qwenManagerStatus?.venv_ready ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-amber-700 dark:text-amber-400">
+                        内置服务未运行，可一键启动
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => void handleStartQwenServer()}
+                          disabled={startingQwenServer}
+                        >
+                          {startingQwenServer ? (
+                            <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                          ) : (
+                            <Play className="h-3 w-3 mr-1" />
+                          )}
+                          立即启动服务
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => {
+                            onOpenChange(false);
+                            router.push('/settings?tab=Transcriptionmodels');
                           }}
                         >
-                          <Settings className="h-3.5 w-3.5 mr-1" />
+                          <Settings className="h-3 w-3 mr-1" />
                           管理服务
                         </Button>
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      <p className="text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p
+                        className="min-w-0 flex-1 text-xs text-muted-foreground line-clamp-2"
+                        title={qwenAsrCheckError || undefined}
+                      >
                         {qwenAsrCheckError
                           ? `未连接：${qwenAsrCheckError}`
-                          : '尚未在应用内初始化 Qwen3-ASR 环境与模型，请前往“设置 → 转录”一键下载并启动。'}
+                          : '尚未初始化 Qwen3-ASR 环境与模型，请前往“设置 → 转录”下载并启动'}
                       </p>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 text-xs"
+                        className="h-7 px-2.5 text-xs shrink-0"
                         onClick={() => {
                           onOpenChange(false);
                           router.push('/settings?tab=Transcriptionmodels');
                         }}
                       >
-                        <Download className="h-3.5 w-3.5 mr-1" />
+                        <Download className="h-3 w-3 mr-1" />
                         前往设置下载模型
                       </Button>
                     </div>
@@ -852,101 +875,109 @@ export function RetranscribeDialog({
             </div>
           )}
 
-          {!isProcessing && !error && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Globe className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm font-medium">语言</span>
+          {!isProcessing && !error && asrBackend === 'builtin' && (availableModels.length > 0 || loadingModels) && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <span className="block text-xs font-medium text-muted-foreground">识别语言</span>
+                {renderLanguageSelect()}
               </div>
-              <Select value={selectedLang} onValueChange={setSelectedLang}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="选择语言" />
-                </SelectTrigger>
-                <SelectContent className="max-h-60">
-                  {LANGUAGES.map((lang) => (
-                    <SelectItem key={lang.code} value={lang.code}>
-                      {lang.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                选择具体语言可提升准确率，也可以使用自动检测。
-              </p>
+              <div className="min-w-0 space-y-1.5">
+                <span className="block text-xs font-medium text-muted-foreground">语音模型</span>
+                <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder={loadingModels ? "正在加载模型…" : "选择模型"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {availableModels.map((model) => (
+                      <SelectItem key={`${model.provider}:${model.name}`} value={`${model.provider}:${model.name}`}>
+                        {model.displayName} ({Math.round(model.size_mb)} MB)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           )}
 
-          {!isProcessing && !error && asrBackend === 'builtin' && availableModels.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Cpu className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm font-medium">模型</span>
-              </div>
-              <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder={loadingModels ? "正在加载模型…" : "选择模型"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableModels.map((model) => (
-                    <SelectItem key={`${model.provider}:${model.name}`} value={`${model.provider}:${model.name}`}>
-                      {model.displayName} ({Math.round(model.size_mb)} MB)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          {!isProcessing && !error && !(asrBackend === 'builtin' && (availableModels.length > 0 || loadingModels)) && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-muted-foreground">识别语言</span>
+              {renderLanguageSelect('w-56 h-8 text-xs')}
             </div>
           )}
 
           {!isProcessing && !error && asrBackend === 'builtin' && !loadingModels && availableModels.length === 0 && (
-            <div className="rounded-lg border border-border bg-muted/50 p-3.5 space-y-2.5">
-              <p className="text-sm text-foreground font-medium">尚未下载语音转录模型</p>
+            <div className="rounded-md border border-border bg-muted/40 p-3 space-y-2">
+              <p className="text-xs text-foreground font-medium">尚未下载语音转录模型</p>
               <p className="text-xs text-muted-foreground">
-                请先在“设置 → 转录”中下载任意 Whisper 模型，下载完成后即可随时回来转录这段录音。
+                请先在“设置 → 转录”中下载任意 Whisper 模型后再转录。
               </p>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                className="h-7 text-xs"
                 onClick={() => {
                   onOpenChange(false);
                   router.push('/settings?tab=Transcriptionmodels');
                 }}
               >
-                <Download className="h-4 w-4 mr-1.5" />
+                <Download className="h-3 w-3 mr-1" />
                 前往设置下载模型
               </Button>
             </div>
           )}
 
           {!isProcessing && !error && (asrBackend === 'qwen_asr' || availableModels.length > 0) && (
-            <div className="pt-2 border-t border-border space-y-2.5">
-              {meetingContextPrompt && (
-                <div className="rounded-md border border-primary/25 bg-primary/10 px-2.5 py-1.5 text-xs text-signal-ink">
-                  {asrBackend === 'qwen_asr' ? '已关联本次会议录入的主题、背景与行业词表，将直接注入 Qwen3-ASR 声学解码上下文。' : '已关联本次会议录入的主题与背景信息，将一并用于术语校对。'}
+            <div className="pt-3 border-t border-border space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div
+                  className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-2"
+                  title="开启后，转录完成时自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <Sparkles className="h-3.5 w-3.5 text-signal-ink shrink-0" />
+                    <span>自动术语校对</span>
+                  </div>
+                  <Switch
+                    checked={termPrefs.autoProofreadAfterTranscription}
+                    onCheckedChange={(checked) =>
+                      setTermPrefs({ ...termPrefs, autoProofreadAfterTranscription: checked })
+                    }
+                    aria-label="自动术语校对"
+                  />
                 </div>
+
+                <div
+                  className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-2"
+                  title="开启后，转录与术语校准完成后将自动调用已配置的摘要模型生成会议纪要"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <FileText className="h-3.5 w-3.5 text-signal-ink shrink-0" />
+                    <span>自动生成摘要</span>
+                  </div>
+                  <Switch
+                    checked={autoGenerateSummary}
+                    onCheckedChange={setAutoGenerateSummary}
+                    aria-label="自动生成摘要"
+                  />
+                </div>
+              </div>
+
+              {meetingContextPrompt && (
+                <p className="text-[11px] text-muted-foreground">
+                  {asrBackend === 'qwen_asr'
+                    ? '已关联会议主题、背景与词表，将注入 Qwen3-ASR 上下文。'
+                    : '已关联会议主题与背景，将一并用于术语校对。'}
+                </p>
               )}
+
               <TerminologySelector
                 value={termPrefs}
                 onChange={setTermPrefs}
-                showAutoToggle={true}
+                showAutoToggle={false}
                 compact={true}
               />
-
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                    <FileText className="h-3.5 w-3.5 text-signal-ink" />
-                    <span>转录（+校准）完成后自动生成摘要</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    开启后，转录与术语校准完成后将自动调用已配置的摘要模型生成会议纪要
-                  </p>
-                </div>
-                <Switch
-                  checked={autoGenerateSummary}
-                  onCheckedChange={setAutoGenerateSummary}
-                />
-              </div>
             </div>
           )}
 
@@ -977,7 +1008,7 @@ export function RetranscribeDialog({
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t border-border bg-muted/20 px-5 py-3">
           {!isProcessing && !error && (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>

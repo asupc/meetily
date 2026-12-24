@@ -49,38 +49,60 @@ export function TerminologySelector({
   };
 
   return (
-    <div className={compact ? 'space-y-3' : 'space-y-4'}>
+    <div className={compact ? 'space-y-2.5' : 'space-y-4'}>
       {showAutoToggle && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <Sparkles className="h-3.5 w-3.5 text-signal-ink" />
-              <span>转录完成后自动校准（LLM 行业术语校对）</span>
+        compact ? (
+          <div
+            className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-2.5 py-2"
+            title="实时转录、录音后自动转录或手动模型转录完成后，自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <Sparkles className="h-3.5 w-3.5 text-signal-ink shrink-0" />
+              <span>转录完成后自动校准（LLM 术语校对）</span>
             </div>
-            <p className="text-xs text-muted-foreground">
-              实时转录、录音后自动转录或手动模型转录完成后，自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写
-            </p>
+            <Switch
+              checked={value.autoProofreadAfterTranscription}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...value,
+                  autoProofreadAfterTranscription: checked,
+                })
+              }
+              disabled={disabled}
+            />
           </div>
-          <Switch
-            checked={value.autoProofreadAfterTranscription}
-            onCheckedChange={(checked) =>
-              onChange({
-                ...value,
-                autoProofreadAfterTranscription: checked,
-              })
-            }
-            disabled={disabled}
-          />
-        </div>
+        ) : (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <Sparkles className="h-3.5 w-3.5 text-signal-ink" />
+                <span>转录完成后自动校准（LLM 行业术语校对）</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                实时转录、录音后自动转录或手动模型转录完成后，自动调用已配置的摘要模型按所选行业词表纠正专业术语与缩写
+              </p>
+            </div>
+            <Switch
+              checked={value.autoProofreadAfterTranscription}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...value,
+                  autoProofreadAfterTranscription: checked,
+                })
+              }
+              disabled={disabled}
+            />
+          </div>
+        )
       )}
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label className="text-sm font-medium text-foreground flex items-center gap-1.5">
+          <Label className={`${compact ? 'text-xs' : 'text-sm'} font-medium text-foreground flex items-center gap-1.5`}>
             <BookOpen className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>行业预设词表（可多选）</span>
+            <span>{compact ? '行业词表（可多选）' : '行业预设词表（可多选）'}</span>
           </Label>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => openPreview()}
@@ -89,8 +111,8 @@ export function TerminologySelector({
               <Eye className="h-3.5 w-3.5" />
               <span>预览全部词表</span>
             </button>
-            <span className="text-xs text-muted-foreground">
-              已生效 {vocabulary.length} 个词条
+            <span className={`text-muted-foreground ${compact ? 'text-[11px]' : 'text-xs'}`}>
+              {compact ? `已生效 ${vocabulary.length} 词` : `已生效 ${vocabulary.length} 个词条`}
             </span>
           </div>
         </div>
@@ -102,17 +124,17 @@ export function TerminologySelector({
               return (
                 <div
                   key={preset.id}
-                  className={`inline-flex items-center rounded-md border text-xs font-medium transition-colors overflow-hidden ${
+                  className={`inline-flex items-center rounded-md border text-xs transition-colors ${
                     selected
-                      ? 'border-primary bg-primary/15 text-signal-ink'
-                      : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                      ? 'border-primary/45 bg-primary/12 text-signal-ink font-medium'
+                      : 'border-border/70 bg-muted/20 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                   } ${disabled ? 'opacity-60' : ''}`}
                 >
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => toggleIndustry(preset.id)}
-                    className={`inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 ${
+                    className={`inline-flex items-center gap-1 pl-2 pr-1 py-1 ${
                       disabled ? 'cursor-not-allowed' : 'cursor-pointer'
                     }`}
                     title={preset.description}
@@ -123,10 +145,10 @@ export function TerminologySelector({
                   <button
                     type="button"
                     onClick={() => openPreview(preset.id)}
-                    className={`inline-flex items-center justify-center px-1.5 py-1 border-l transition-colors cursor-pointer ${
+                    className={`inline-flex items-center justify-center rounded-sm px-1 py-1 mr-0.5 transition-colors cursor-pointer ${
                       selected
-                        ? 'border-primary/30 hover:bg-primary/20 text-signal-ink'
-                        : 'border-border/70 hover:bg-muted text-muted-foreground hover:text-foreground'
+                        ? 'text-signal-ink/80 hover:bg-primary/15 hover:text-signal-ink'
+                        : 'text-muted-foreground/70 hover:bg-muted hover:text-foreground'
                     }`}
                     title={`预览「${preset.name}」的 ${preset.terms.length} 个术语`}
                     aria-label={`预览 ${preset.name} 术语词表`}
@@ -193,9 +215,16 @@ export function TerminologySelector({
       </div>
 
       <div className="space-y-1.5">
-        <Label className="text-sm font-medium text-foreground">
-          自定义术语 / 纠错映射（可选）
-        </Label>
+        <div className={compact ? 'flex items-center justify-between gap-2' : undefined}>
+          <Label className={`${compact ? 'text-xs' : 'text-sm'} font-medium text-foreground`}>
+            {compact ? '自定义术语 / 纠错映射' : '自定义术语 / 纠错映射（可选）'}
+          </Label>
+          {compact && (
+            <span className="text-[11px] text-muted-foreground">
+              支持“误写 → 正确”映射
+            </span>
+          )}
+        </div>
         <Textarea
           value={value.customTerms}
           onChange={(e) =>
@@ -207,11 +236,13 @@ export function TerminologySelector({
           disabled={disabled}
           rows={compact ? 2 : 3}
           placeholder="每行一个或用逗号分隔，支持“误写 => 正确术语”，例如：MES, Mask, COA, 马斯克 => Mask, 麦克思 => MES"
-          className="text-xs resize-y"
+          className={compact ? 'text-xs resize-y min-h-[56px] py-1.5' : 'text-xs resize-y'}
         />
-        <p className="text-[11px] text-muted-foreground">
-          支持公司简称、项目代号、人名或常见同音误写映射；保存后每次转录和校对都会自动复用。
-        </p>
+        {!compact && (
+          <p className="text-[11px] text-muted-foreground">
+            支持公司简称、项目代号、人名或常见同音误写映射；保存后每次转录和校对都会自动复用。
+          </p>
+        )}
       </div>
 
       <IndustryTerminologyPreviewDialog
