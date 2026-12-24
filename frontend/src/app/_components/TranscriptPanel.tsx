@@ -82,6 +82,17 @@ export function TranscriptPanel({
             </span>
           )}
           <span className="text-sm font-semibold text-foreground truncate">实时录音工作台</span>
+          {isRecording && (
+            <span
+              className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 ${
+                liveTranscription
+                  ? 'bg-blue-500/10 border-blue-500/25 text-blue-700 dark:text-blue-300'
+                  : 'bg-muted border-border text-muted-foreground'
+              }`}
+            >
+              {liveTranscription ? '实时转录已开启' : '纯录音模式'}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -98,7 +109,7 @@ export function TranscriptPanel({
                 <span className="hidden md:inline">复制</span>
               </Button>
             )}
-            {transcriptModelConfig.provider === "localWhisper" && (
+            {(transcriptModelConfig.provider === "localWhisper" || transcriptModelConfig.provider === "qwen_asr") && (
               <Button
                 variant="outline"
                 size="sm"

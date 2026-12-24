@@ -179,6 +179,13 @@ export function QwenAsrManagerPanel({ onStatusChange }: QwenAsrManagerPanelProps
   const handleModelChange = (nextModel: string) => {
     setModelId(nextModel);
     saveQwenAsrPreferences({ modelId: nextModel, preferredEngine: 'qwen_asr' });
+    void invoke('api_save_transcript_config', {
+      provider: 'qwen_asr',
+      model: nextModel,
+      apiKey: null,
+    }).catch(() => {
+      // Ignore outside Tauri
+    });
   };
 
   const handleSourceChange = (nextSource: QwenAsrDownloadSource) => {

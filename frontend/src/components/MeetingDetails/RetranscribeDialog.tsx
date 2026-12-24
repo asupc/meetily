@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { RefreshCw, Globe, Loader2, AlertCircle, X, Cpu, Download, Play, Settings } from 'lucide-react';
+import { RefreshCw, Globe, Loader2, AlertCircle, X, Cpu, Download, Play, Settings, FileText } from 'lucide-react';
+import { Switch } from '../ui/switch';
 import {
   Dialog,
   DialogContent,
@@ -48,8 +49,13 @@ import {
   readMeetingTerminology,
   readSummaryContext,
   saveMeetingTerminology,
+  type SummaryContext,
 } from '@/lib/meeting-notes';
-import type { ProofreadResult } from './TerminologyProofreadDialog';
+import {
+  loadWorkflowPreferences,
+  saveWorkflowPreferences,
+} from '@/lib/workflow-preferences';
+import { runPostTranscriptionPipeline } from '@/lib/post-transcription-pipeline';
 
 interface RetranscribeDialogProps {
   open: boolean;
@@ -57,7 +63,8 @@ interface RetranscribeDialogProps {
   meetingId: string;
   meetingFolderPath: string | null;
   hasExistingTranscripts?: boolean;
-  onComplete?: () => void;
+  onComplete?: () => Promise<void> | void;
+  onAutoSummaryRequested?: (context: SummaryContext) => Promise<void>;
 }
 
 interface RetranscriptionProgress {
@@ -107,6 +114,7 @@ export function RetranscribeDialog({
   meetingFolderPath,
   hasExistingTranscripts = true,
   onComplete,
+  onAutoSummaryRequested,
 }: RetranscribeDialogProps) {
   const router = useRouter();
   const { selectedLanguage, transcriptModelConfig } = useConfig();
@@ -119,6 +127,7 @@ export function RetranscribeDialog({
   const [termPrefs, setTermPrefs] = useState<TerminologyPreferences>(
     DEFAULT_TERMINOLOGY_PREFERENCES
   );
+  const [autoGenerateSummary, setAutoGenerateSummary] = useState<boolean>(false);
   const [meetingContextPrompt, setMeetingContextPrompt] = useState<string>('');
   const [asrBackend, setAsrBackend] = useState<'builtin' | 'qwen_asr'>('builtin');
   const [qwenAsrEndpoint, setQwenAsrEndpoint] = useState<string>(DEFAULT_QWEN_ASR_ENDPOINT);
@@ -147,12 +156,16 @@ export function RetranscribeDialog({
   // Stable refs for callbacks and latest terminology preferences to avoid listener re-registration
   const onCompleteRef = useRef(onComplete);
   const onOpenChangeRef = useRef(onOpenChange);
+  const onAutoSummaryRef = useRef(onAutoSummaryRequested);
   const termPrefsRef = useRef(termPrefs);
+  const autoSummaryRef = useRef(autoGenerateSummary);
   const meetingContextRef = useRef(meetingContextPrompt);
   const phaseRef = useRef<DialogPhase>(phase);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
   useEffect(() => { onOpenChangeRef.current = onOpenChange; }, [onOpenChange]);
+  useEffect(() => { onAutoSummaryRef.current = onAutoSummaryRequested; }, [onAutoSummaryRequested]);
   useEffect(() => { termPrefsRef.current = termPrefs; }, [termPrefs]);
+  useEffect(() => { autoSummaryRef.current = autoGenerateSummary; }, [autoGenerateSummary]);
   useEffect(() => { meetingContextRef.current = meetingContextPrompt; }, [meetingContextPrompt]);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
 
@@ -208,13 +221,14 @@ export function RetranscribeDialog({
       setQwenAsrCheckError(null);
       setStartingQwenServer(false);
 
-      // Fetch available models, global terminology preferences & per-meeting saved info
+      // Fetch available models, global terminology/workflow preferences & per-meeting saved info
       fetchModels();
       Promise.all([
         loadTerminologyPreferences(),
+        loadWorkflowPreferences(),
         readMeetingTerminology(meetingId).catch(() => null),
         readSummaryContext(meetingId).catch(() => null),
-      ]).then(([globalPrefs, meetingTerm, summaryCtx]) => {
+      ]).then(([globalPrefs, workflowPrefs, meetingTerm, summaryCtx]) => {
         if (meetingTerm && hasMeetingTerminology(meetingTerm)) {
           setTermPrefs({
             ...globalPrefs,
@@ -224,6 +238,7 @@ export function RetranscribeDialog({
         } else {
           setTermPrefs(globalPrefs);
         }
+        setAutoGenerateSummary(workflowPrefs.autoGenerateSummaryAfterTranscription);
         setMeetingContextPrompt(
           summaryCtx ? composeProofreadMeetingContext(summaryCtx) : ''
         );
@@ -295,70 +310,76 @@ export function RetranscribeDialog({
           setIsCancelling(false);
           const segmentsCount = event.payload.segments_count;
           const currentTermPrefs = termPrefsRef.current;
-          const { industryNames, vocabulary } = buildEffectiveVocabulary(currentTermPrefs);
           const currentMeetingContext = meetingContextRef.current.trim();
-          const shouldAutoProofread =
-            currentTermPrefs.autoProofreadAfterTranscription &&
-            (vocabulary.length > 0 || currentMeetingContext.length > 0) &&
-            segmentsCount > 0;
+          const shouldAutoSummary = autoSummaryRef.current;
 
-          if (!shouldAutoProofread) {
-            setPhase('idle');
-            toast.success(`转录完成！已生成 ${segmentsCount} 条转录片段。`);
-            onCompleteRef.current?.();
-            onOpenChangeRef.current(false);
-            return;
-          }
-
-          // Seamlessly run automatic LLM terminology proofreading
-          setPhase('proofreading');
-          setProgress({
-            meeting_id: meetingId,
-            stage: '术语校对',
-            progress_percentage: 5,
-            message: '语音转录已完成，正在自动进行行业术语校对…',
+          // Run unified post-transcription pipeline (auto proofread -> auto summary)
+          const pipelineResult = await runPostTranscriptionPipeline({
+            meetingId,
+            segmentsCount,
+            terminologyOverride: currentTermPrefs,
+            autoProofreadOverride: currentTermPrefs.autoProofreadAfterTranscription,
+            autoSummaryOverride: shouldAutoSummary,
+            meetingContextOverride: currentMeetingContext,
+            onStageChange: (stage, message) => {
+              if (stage === 'proofreading') {
+                setPhase('proofreading');
+                setProgress({
+                  meeting_id: meetingId,
+                  stage: '术语校对',
+                  progress_percentage: 5,
+                  message,
+                });
+              } else if (stage === 'summarizing') {
+                setProgress({
+                  meeting_id: meetingId,
+                  stage: '自动生成摘要',
+                  progress_percentage: 95,
+                  message,
+                });
+              }
+            },
+            triggerInPageSummary: onAutoSummaryRef.current
+              ? async (ctx) => {
+                  // Refresh transcripts first so UI displays calibrated text before summary starts
+                  await onCompleteRef.current?.();
+                  await onAutoSummaryRef.current?.(ctx);
+                }
+              : undefined,
           });
 
-          try {
-            const proofreadResult = await invoke<ProofreadResult>(
-              'proofread_meeting_transcripts',
-              {
-                meetingId,
-                industryNames,
-                vocabulary,
-                meetingContext: currentMeetingContext || null,
-              }
+          setPhase('idle');
+
+          if (pipelineResult.proofreadError) {
+            toast.warning(
+              `转录已完成（${segmentsCount} 条），但自动术语校对未完成：${pipelineResult.proofreadError}。可随时点击「术语校对」重试。`
             );
-            setPhase('idle');
-            if (proofreadResult.updated_segments > 0) {
-              toast.success(
-                `转录完成（${segmentsCount} 条），已自动校对修正 ${proofreadResult.updated_segments} 条术语片段。`
-              );
-            } else {
-              toast.success(
-                `转录完成（${segmentsCount} 条），行业术语校对已完成。`
-              );
-            }
-          } catch (err: unknown) {
-            setPhase('idle');
-            const msg =
-              typeof err === 'string'
-                ? err
-                : err instanceof Error
-                  ? err.message
-                  : String(err);
-            if (msg.includes('取消')) {
-              toast.info(
-                `转录已完成（${segmentsCount} 条），已跳过自动术语校对。`
-              );
-            } else {
-              toast.warning(
-                `转录已完成（${segmentsCount} 条），但自动术语校对未完成：${msg}。可随时点击「术语校对」重试。`
+          } else if (pipelineResult.proofreadCancelled) {
+            toast.info(
+              pipelineResult.summaryStarted
+                ? `转录已完成（${segmentsCount} 条），已跳过术语校对，正在自动生成摘要。`
+                : `转录已完成（${segmentsCount} 条），已跳过自动术语校对。`
+            );
+          } else {
+            const notes: string[] = [];
+            if (pipelineResult.proofreadSucceeded) {
+              notes.push(
+                pipelineResult.proofreadUpdatedSegments > 0
+                  ? `已自动校对修正 ${pipelineResult.proofreadUpdatedSegments} 条术语片段`
+                  : '行业术语校对已完成'
               );
             }
+            if (pipelineResult.summaryStarted) {
+              notes.push('已自动开始生成摘要');
+            }
+            toast.success(
+              notes.length > 0
+                ? `转录完成（${segmentsCount} 条），${notes.join('，')}。`
+                : `转录完成！已生成 ${segmentsCount} 条转录片段。`
+            );
           }
 
-          onCompleteRef.current?.();
+          await onCompleteRef.current?.();
           onOpenChangeRef.current(false);
         }
       );
@@ -502,9 +523,12 @@ export function RetranscribeDialog({
       return;
     }
 
-    // Persist user's industry & custom terms (both global defaults and this meeting's notes)
+    // Persist user's industry, custom terms & auto-summary preference
     await Promise.all([
       saveTerminologyPreferences(termPrefs),
+      saveWorkflowPreferences({
+        autoGenerateSummaryAfterTranscription: autoGenerateSummary,
+      }),
       saveMeetingTerminology(meetingId, {
         selectedIndustries: termPrefs.selectedIndustries,
         customTerms: termPrefs.customTerms,
@@ -907,6 +931,22 @@ export function RetranscribeDialog({
                 showAutoToggle={true}
                 compact={true}
               />
+
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                    <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>转录（+校准）完成后自动生成摘要</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    开启后，转录与术语校准完成后将自动调用已配置的摘要模型生成会议纪要
+                  </p>
+                </div>
+                <Switch
+                  checked={autoGenerateSummary}
+                  onCheckedChange={setAutoGenerateSummary}
+                />
+              </div>
             </div>
           )}
 

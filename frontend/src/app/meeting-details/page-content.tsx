@@ -366,6 +366,7 @@ export default function PageContent({
               meetingId={meeting.id}
               meetingFolderPath={meeting.folder_path}
               onRefetchTranscripts={onRefetchTranscripts}
+              onAutoSummaryRequested={handleGenerateWithContext}
               onSegmentClick={!isRecording ? handleTranscriptSegmentClick : undefined}
               speakerNames={speakerNames}
               onManageSpeakers={() => setSpeakerDialogOpen(true)}

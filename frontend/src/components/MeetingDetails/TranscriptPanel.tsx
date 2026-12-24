@@ -1,6 +1,7 @@
 "use client";
 
 import { Transcript, TranscriptSegmentData } from '@/types';
+import type { SummaryContext } from '@/lib/meeting-notes';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { RetranscribeDialog } from './RetranscribeDialog';
@@ -39,6 +40,7 @@ interface TranscriptPanelProps {
   meetingId?: string;
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
+  onAutoSummaryRequested?: (context: SummaryContext) => Promise<void>;
 
   // Audio playback jump callback
   onSegmentClick?: (segment: TranscriptSegmentData) => void;
@@ -65,6 +67,7 @@ export function TranscriptPanel({
   meetingId,
   meetingFolderPath,
   onRefetchTranscripts,
+  onAutoSummaryRequested,
   onSegmentClick,
   speakerNames = {},
   onManageSpeakers,
@@ -371,6 +374,7 @@ export function TranscriptPanel({
           meetingFolderPath={meetingFolderPath}
           hasExistingTranscripts={effectiveTranscriptCount > 0}
           onComplete={handleRetranscribeComplete}
+          onAutoSummaryRequested={onAutoSummaryRequested}
         />
       )}
 
