@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { ChevronDown, ChevronRight, Settings, PanelLeftClose, PanelLeftOpen, Home, Trash2, Mic, Square, Plus, Pencil, NotebookPen, SearchIcon, X, Upload, Moon, Sun, Disc, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, Settings, PanelLeftClose, PanelLeftOpen, Home, Trash2, Mic, Square, Plus, Pencil, NotebookPen, SearchIcon, X, Upload, Moon, Sun, Disc, Layers, Folder, FolderOpen, FolderPlus, FolderInput, Calendar, CalendarClock, Inbox, Check } from 'lucide-react';
 import { useThemePreference } from '@/hooks/useSystemTheme';
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
@@ -16,6 +16,19 @@ import { toast } from 'sonner';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  AutoGroupBy,
+  buildGroupedMeetings,
+  MeetingBucket,
+} from '@/lib/sidebar-grouping';
 
 import {
   Dialog,
@@ -46,7 +59,6 @@ const Sidebar: React.FC = () => {
   const {
     currentMeeting,
     setCurrentMeeting,
-    sidebarItems,
     isCollapsed,
     doodlePath,
     doodleDate,
@@ -57,7 +69,14 @@ const Sidebar: React.FC = () => {
     isSearching,
     meetings,
     setMeetings,
-    serverAddress
+    serverAddress,
+    groupingConfig,
+    isGroupingLoaded,
+    addManualGroup,
+    renameManualGroup,
+    deleteManualGroup,
+    setAutoGroupBy,
+    assignMeetingToGroup,
   } = useSidebar();
 
   // Get recording state from RecordingStateContext (single source of truth)
@@ -247,76 +266,7 @@ const Sidebar: React.FC = () => {
 
     // Search through transcripts
     await searchTranscripts(value);
-
-    // Make sure the meetings folder is expanded when searching
-    if (!expandedFolders.has('meetings')) {
-      const newExpanded = new Set(expandedFolders);
-      newExpanded.add('meetings');
-      setExpandedFolders(newExpanded);
-    }
-  }, [expandedFolders, searchTranscripts]);
-
-  // Combine search results with sidebar items
-  const filteredSidebarItems = useMemo(() => {
-    if (!searchQuery.trim()) return sidebarItems;
-
-    // If we have search results, highlight matching meetings
-    if (searchResults.length > 0) {
-      // Get the IDs of meetings that matched in transcripts
-      const matchedMeetingIds = new Set(searchResults.map(result => result.id));
-
-      return sidebarItems
-        .map(folder => {
-          // Always include folders in the results
-          if (folder.type === 'folder') {
-            if (!folder.children) return folder;
-
-            // Filter children based on search results or title match
-            const filteredChildren = folder.children.filter(item => {
-              // Include if the meeting ID is in our search results
-              if (matchedMeetingIds.has(item.id)) return true;
-
-              // Or if the title matches the search query
-              return item.title.toLowerCase().includes(searchQuery.toLowerCase());
-            });
-
-            return {
-              ...folder,
-              children: filteredChildren
-            };
-          }
-
-          // For non-folder items, check if they match the search
-          return (matchedMeetingIds.has(folder.id) ||
-            folder.title.toLowerCase().includes(searchQuery.toLowerCase()))
-            ? folder : undefined;
-        })
-        .filter((item): item is SidebarItem => item !== undefined); // Type-safe filter
-    } else {
-      // Fall back to title-only filtering if no transcript results
-      return sidebarItems
-        .map(folder => {
-          // Always include folders in the results
-          if (folder.type === 'folder') {
-            if (!folder.children) return folder;
-
-            // Filter children based on search query
-            const filteredChildren = folder.children.filter(item =>
-              item.title.toLowerCase().includes(searchQuery.toLowerCase())
-            );
-
-            return {
-              ...folder,
-              children: filteredChildren
-            };
-          }
-
-          // For non-folder items, check if they match the search
-          return folder.title.toLowerCase().includes(searchQuery.toLowerCase()) ? folder : undefined;
-        })
-        .filter((item): item is SidebarItem => item !== undefined); // Type-safe filter
-    }
-  }, [sidebarItems, searchQuery, searchResults, expandedFolders]);
+  }, [searchTranscripts]);
 
 
   const handleDelete = async (itemId: string) => {
@@ -425,6 +375,254 @@ const Sidebar: React.FC = () => {
       newExpanded.add(folderId);
     }
     setExpandedFolders(newExpanded);
+  };
+
+  // Sidebar grouping derived state
+  const groupedMeetings = useMemo(
+    () => buildGroupedMeetings(meetings, groupingConfig),
+    [meetings, groupingConfig]
+  );
+
+  // Search results render flat across all meetings so grouping never hides matches
+  const filteredSearchMeetings = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return [];
+    const matchedMeetingIds = new Set(searchResults.map((result) => result.id));
+    return meetings.filter((m) => {
+      if (searchResults.length > 0 && matchedMeetingIds.has(m.id)) return true;
+      return m.title.toLowerCase().includes(query);
+    });
+  }, [meetings, searchQuery, searchResults]);
+
+  // Expand manual groups by default once config loads; expand newest auto bucket,
+  // and auto-expand newly appeared time buckets (or reset on period switch).
+  const groupExpansionInitRef = React.useRef(false);
+  const prevAutoStateRef = React.useRef<{ mode: AutoGroupBy; keys: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!isGroupingLoaded) return;
+    const currentKeys = new Set(groupedMeetings.auto.map((b) => b.key));
+
+    if (!groupExpansionInitRef.current) {
+      groupExpansionInitRef.current = true;
+      prevAutoStateRef.current = { mode: groupingConfig.autoGroupBy, keys: currentKeys };
+      setExpandedFolders((prev) => {
+        const next = new Set(prev);
+        for (const g of groupingConfig.manualGroups) next.add(`manual:${g.id}`);
+        const firstAuto = groupedMeetings.auto[0];
+        if (firstAuto) next.add(firstAuto.key);
+        return next;
+      });
+      return;
+    }
+
+    const prevInfo = prevAutoStateRef.current;
+    prevAutoStateRef.current = { mode: groupingConfig.autoGroupBy, keys: currentKeys };
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (prevInfo && prevInfo.mode !== groupingConfig.autoGroupBy) {
+        for (const key of prevInfo.keys) next.delete(key);
+        const firstAuto = groupedMeetings.auto[0];
+        if (firstAuto) next.add(firstAuto.key);
+      } else {
+        for (const key of currentKeys) {
+          if (!prevInfo || !prevInfo.keys.has(key)) next.add(key);
+        }
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [isGroupingLoaded, groupingConfig.manualGroups, groupingConfig.autoGroupBy, groupedMeetings.auto]);
+
+  // Group dialog state (groupId === null means create)
+  const [groupDialog, setGroupDialog] = useState<{ isOpen: boolean; groupId: string | null; name: string }>({
+    isOpen: false,
+    groupId: null,
+    name: '',
+  });
+  const [deleteGroupModal, setDeleteGroupModal] = useState<{ isOpen: boolean; groupId: string | null; name: string }>({
+    isOpen: false,
+    groupId: null,
+    name: '',
+  });
+  const [autoRuleDialogOpen, setAutoRuleDialogOpen] = useState(false);
+  const [draftAutoGroupBy, setDraftAutoGroupBy] = useState<AutoGroupBy>('off');
+  const [draggingMeetingId, setDraggingMeetingId] = useState<string | null>(null);
+  const [dragOverBucketKey, setDragOverBucketKey] = useState<string | null>(null);
+
+  const openCreateGroupDialog = () => {
+    setGroupDialog({ isOpen: true, groupId: null, name: '' });
+  };
+
+  const openRenameGroupDialog = (groupId: string, currentName: string) => {
+    setGroupDialog({ isOpen: true, groupId, name: currentName });
+  };
+
+  const handleGroupDialogConfirm = () => {
+    const name = groupDialog.name.trim();
+    if (!name) {
+      toast.error('分组名称不能为空');
+      return;
+    }
+    const duplicate = groupingConfig.manualGroups.some(
+      (g) => g.name === name && g.id !== groupDialog.groupId
+    );
+    if (duplicate) {
+      toast.error('已存在同名分组');
+      return;
+    }
+
+    if (groupDialog.groupId) {
+      renameManualGroup(groupDialog.groupId, name);
+    } else {
+      const newId = addManualGroup(name);
+      setExpandedFolders((prev) => new Set(prev).add(`manual:${newId}`));
+    }
+    setGroupDialog({ isOpen: false, groupId: null, name: '' });
+  };
+
+  const handleDeleteGroupConfirm = () => {
+    if (deleteGroupModal.groupId) {
+      deleteManualGroup(deleteGroupModal.groupId);
+      toast.success('已删除分组，组内笔记已移回自动分组');
+    }
+    setDeleteGroupModal({ isOpen: false, groupId: null, name: '' });
+  };
+
+  const openAutoRuleDialog = () => {
+    setDraftAutoGroupBy(groupingConfig.autoGroupBy);
+    setAutoRuleDialogOpen(true);
+  };
+
+  const handleSaveAutoRule = () => {
+    setAutoGroupBy(draftAutoGroupBy);
+    setAutoRuleDialogOpen(false);
+  };
+
+  const handleBucketDragOver = (e: React.DragEvent, bucket: MeetingBucket<CurrentMeeting>) => {
+    if (bucket.kind === 'auto') return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverBucketKey !== bucket.key) setDragOverBucketKey(bucket.key);
+  };
+
+  const handleBucketDrop = (e: React.DragEvent, bucket: MeetingBucket<CurrentMeeting>) => {
+    if (bucket.kind === 'auto') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const meetingId = e.dataTransfer.getData('text/plain') || draggingMeetingId;
+    setDragOverBucketKey(null);
+    setDraggingMeetingId(null);
+    if (!meetingId) return;
+
+    if (bucket.kind === 'manual' && bucket.groupId) {
+      assignMeetingToGroup(meetingId, bucket.groupId);
+      setExpandedFolders((prev) => new Set(prev).add(bucket.key));
+    } else if (bucket.kind === 'ungrouped') {
+      // 拖到「未分组」= 移出手动分组，重新按自动规则归类
+      assignMeetingToGroup(meetingId, null);
+    }
+  };
+
+  const renderGroupBucket = (bucket: MeetingBucket<CurrentMeeting>) => {
+    const isExpanded = expandedFolders.has(bucket.key);
+    const canDrop = bucket.kind !== 'auto';
+    const isDropTarget = canDrop && dragOverBucketKey === bucket.key && !!draggingMeetingId;
+
+    return (
+      <div key={bucket.key} className="mb-0.5">
+        <div
+          role="button"
+          tabIndex={0}
+          title={bucket.kind === 'manual' ? `${bucket.title}（手动分组，不参与自动分组）` : bucket.hint || bucket.title}
+          onClick={() => toggleFolder(bucket.key)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleFolder(bucket.key);
+            }
+          }}
+          onDragOver={canDrop ? (e) => handleBucketDragOver(e, bucket) : undefined}
+          onDragLeave={canDrop ? () => {
+            if (dragOverBucketKey === bucket.key) setDragOverBucketKey(null);
+          } : undefined}
+          onDrop={canDrop ? (e) => handleBucketDrop(e, bucket) : undefined}
+          className={`group flex items-center gap-1.5 px-2.5 py-1.5 mx-1 rounded-[3px] text-xs border cursor-pointer select-none transition-colors ${
+            isDropTarget
+              ? 'bg-primary/15 border-primary/60 text-foreground'
+              : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-accent/80'
+          }`}
+        >
+          {isExpanded ? (
+            <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-80" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
+          )}
+          {bucket.kind === 'manual' ? (
+            isExpanded ? (
+              <FolderOpen className="w-3.5 h-3.5 shrink-0 text-primary/85" />
+            ) : (
+              <Folder className="w-3.5 h-3.5 shrink-0 text-primary/85" />
+            )
+          ) : bucket.kind === 'auto' ? (
+            <Calendar className="w-3.5 h-3.5 shrink-0 opacity-70" />
+          ) : (
+            <Inbox className="w-3.5 h-3.5 shrink-0 opacity-70" />
+          )}
+          <span className="flex-1 truncate">{bucket.title}</span>
+
+          {bucket.kind === 'manual' && bucket.groupId ? (
+            <>
+              <span className="font-mono text-[10px] text-muted-foreground/70 tabular-nums shrink-0 group-hover:hidden">
+                {bucket.meetings.length}
+              </span>
+              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openRenameGroupDialog(bucket.groupId!, bucket.title);
+                  }}
+                  className="p-1 rounded-[2px] text-muted-foreground hover:text-foreground hover:bg-accent"
+                  aria-label="重命名分组"
+                  title="重命名分组"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteGroupModal({ isOpen: true, groupId: bucket.groupId!, name: bucket.title });
+                  }}
+                  className="p-1 rounded-[2px] text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                  aria-label="删除分组"
+                  title="删除分组（不删除笔记）"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <span className="font-mono text-[10px] text-muted-foreground/70 tabular-nums shrink-0">
+              {bucket.meetings.length}
+            </span>
+          )}
+        </div>
+
+        {isExpanded && (
+          <div className="ml-4 pl-1 border-l border-border/50">
+            {bucket.meetings.length > 0 ? (
+              bucket.meetings.map((m) =>
+                renderItem({ id: m.id, title: m.title, type: 'file' }, 1)
+              )
+            ) : (
+              <div className="px-2 py-1.5 text-[11px] text-muted-foreground/60">
+                {canDrop ? '空分组，可拖入笔记' : '暂无笔记'}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   // Expose setShowModelSettings to window for Rust tray to call
@@ -609,6 +807,7 @@ const Sidebar: React.FC = () => {
     return searchResults.find(result => result.id === itemId);
   };
 
+  // Find matching transcript snippet for a meeting item
   const renderItem = (item: SidebarItem, depth = 0) => {
     const isExpanded = expandedFolders.has(item.id);
     const isActive = item.type === 'file' && currentMeeting?.id === item.id;
@@ -644,6 +843,16 @@ const Sidebar: React.FC = () => {
               router.push(basePath);
             }
           }}
+          draggable={item.type === 'file' && isMeetingItem}
+          onDragStart={(e) => {
+            e.dataTransfer.setData('text/plain', item.id);
+            e.dataTransfer.effectAllowed = 'move';
+            setDraggingMeetingId(item.id);
+          }}
+          onDragEnd={() => {
+            setDraggingMeetingId(null);
+            setDragOverBucketKey(null);
+          }}
         >
           {item.type === 'folder' ? (
             <>
@@ -677,6 +886,61 @@ const Sidebar: React.FC = () => {
                 <span className="flex-1 truncate leading-snug">{item.title}</span>
                 {isMeetingItem && (
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-100 shrink-0">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          className="p-1 rounded-[2px] text-muted-foreground hover:text-foreground hover:bg-accent flex-shrink-0"
+                          aria-label="移动到分组"
+                          title="移动到分组"
+                        >
+                          <FolderInput className="w-3 h-3" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        sideOffset={4}
+                        className="w-44"
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                      >
+                        <DropdownMenuLabel className="text-xs">移动到手动分组</DropdownMenuLabel>
+                        {groupingConfig.manualGroups.length === 0 ? (
+                          <DropdownMenuItem disabled className="text-xs">
+                            暂无手动分组，请先新建
+                          </DropdownMenuItem>
+                        ) : (
+                          groupingConfig.manualGroups.map((g) => {
+                            const isAssigned = groupingConfig.assignments[item.id] === g.id;
+                            return (
+                              <DropdownMenuItem
+                                key={g.id}
+                                className="text-xs"
+                                onSelect={() => {
+                                  if (!isAssigned) assignMeetingToGroup(item.id, g.id);
+                                }}
+                              >
+                                <span className="truncate">{g.name}</span>
+                                {isAssigned && <Check className="ml-auto w-3 h-3 text-primary shrink-0" />}
+                              </DropdownMenuItem>
+                            );
+                          })
+                        )}
+                        {groupingConfig.assignments[item.id] && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-xs"
+                              onSelect={() => assignMeetingToGroup(item.id, null)}
+                            >
+                              移回自动分组
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -849,27 +1113,63 @@ const Sidebar: React.FC = () => {
               </button>
 
               {/* Meeting Notes section header */}
-              <div className="flex-shrink-0">
-                {filteredSidebarItems.filter(item => item.type === 'folder').map(item => (
-                  <div key={item.id} className="flex items-center px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground tracking-wide">
-                    <NotebookPen className="w-3 h-3 mr-1.5" />
-                    <span>{item.title}</span>
-                    {searchQuery && item.id === 'meetings' && isSearching && (
-                      <span className="ml-auto font-mono text-[10px] text-primary animate-pulse">搜索中…</span>
-                    )}
-                  </div>
-                ))}
+              <div className="flex-shrink-0 flex items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground tracking-wide">
+                <div className="flex items-center min-w-0">
+                  <NotebookPen className="w-3 h-3 mr-1.5 shrink-0" />
+                  <span className="truncate">会议笔记</span>
+                  {searchQuery && isSearching && (
+                    <span className="ml-2 font-mono text-[10px] text-primary animate-pulse">搜索中…</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={openAutoRuleDialog}
+                    title="自动分组规则"
+                    aria-label="自动分组规则"
+                    className={`p-1 rounded-[2px] hover:bg-accent transition-colors ${
+                      groupingConfig.autoGroupBy !== 'off'
+                        ? 'text-primary hover:text-primary'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <CalendarClock className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openCreateGroupDialog}
+                    title="新建手动分组"
+                    aria-label="新建手动分组"
+                    className="p-1 rounded-[2px] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
-              {/* Scrollable meeting items */}
+              {/* Scrollable meeting items (grouped, search results, or flat list) */}
               <div className="flex-1 overflow-y-auto custom-scrollbar min-h-0 pb-3">
-                {filteredSidebarItems
-                  .filter(item => item.type === 'folder' && expandedFolders.has(item.id) && item.children)
-                  .map(item => (
-                    <div key={`${item.id}-children`}>
-                      {item.children!.map(child => renderItem(child, 1))}
+                {searchQuery.trim() ? (
+                  filteredSearchMeetings.length > 0 ? (
+                    filteredSearchMeetings.map((m) =>
+                      renderItem({ id: m.id, title: m.title, type: 'file' }, 1)
+                    )
+                  ) : (
+                    <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                      未找到匹配的会议
                     </div>
-                  ))}
+                  )
+                ) : !groupedMeetings.isGrouped ? (
+                  meetings.map((m) =>
+                    renderItem({ id: m.id, title: m.title, type: 'file' }, 1)
+                  )
+                ) : (
+                  <div>
+                    {groupedMeetings.manual.map((bucket) => renderGroupBucket(bucket))}
+                    {groupedMeetings.auto.map((bucket) => renderGroupBucket(bucket))}
+                    {groupedMeetings.ungrouped && renderGroupBucket(groupedMeetings.ungrouped)}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -951,6 +1251,115 @@ const Sidebar: React.FC = () => {
             <Button onClick={handleEditConfirm}>
               保存
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation Modal for Deleting Manual Group (notes are kept) */}
+      <ConfirmationModal
+        isOpen={deleteGroupModal.isOpen}
+        text={`确定要删除分组「${deleteGroupModal.name}」吗？组内笔记不会被删除，将自动移回对应的时间分组（或未分组）。`}
+        onConfirm={handleDeleteGroupConfirm}
+        onCancel={() => setDeleteGroupModal({ isOpen: false, groupId: null, name: '' })}
+      />
+
+      {/* Create / Rename Manual Group Dialog */}
+      <Dialog
+        open={groupDialog.isOpen}
+        onOpenChange={(open) => {
+          if (!open) setGroupDialog({ isOpen: false, groupId: null, name: '' });
+        }}
+      >
+        <DialogContent className="sm:max-w-[380px]">
+          <VisuallyHidden>
+            <DialogTitle>{groupDialog.groupId ? '重命名分组' : '新建手动分组'}</DialogTitle>
+          </VisuallyHidden>
+          <div className="py-4">
+            <div className="hw-label mb-2">Group · 分组</div>
+            <h3 className="font-display text-lg font-semibold mb-4">
+              {groupDialog.groupId ? '重命名手动分组' : '新建手动分组'}
+            </h3>
+            <label htmlFor="manual-group-name" className="block text-xs font-medium text-foreground mb-2">
+              分组名称
+            </label>
+            <Input
+              id="manual-group-name"
+              type="text"
+              value={groupDialog.name}
+              onChange={(e) => setGroupDialog((prev) => ({ ...prev, name: e.target.value }))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleGroupDialogConfirm();
+              }}
+              placeholder="例如：客户访谈、内部例会"
+              autoFocus
+            />
+            <p className="text-xs text-muted-foreground mt-3">
+              移入手动分组的笔记不再参与按月/周/日自动分组。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setGroupDialog({ isOpen: false, groupId: null, name: '' })}
+            >
+              取消
+            </Button>
+            <Button onClick={handleGroupDialogConfirm}>保存</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Auto Grouping Rule Dialog */}
+      <Dialog open={autoRuleDialogOpen} onOpenChange={setAutoRuleDialogOpen}>
+        <DialogContent className="sm:max-w-[420px]">
+          <VisuallyHidden>
+            <DialogTitle>自动分组规则</DialogTitle>
+          </VisuallyHidden>
+          <div className="py-4">
+            <div className="hw-label mb-2">Auto Group · 自动归类</div>
+            <h3 className="font-display text-lg font-semibold mb-4">自动分组规则</h3>
+            <div className="space-y-2">
+              {(
+                [
+                  { mode: 'month', label: '按月分组', desc: '按录音创建月份归类，如「2026年12月」' },
+                  { mode: 'week', label: '按周分组', desc: '按自然周归类（周一至周日），如「12/21–12/27」' },
+                  { mode: 'day', label: '按日分组', desc: '按录音创建日期归类，如「2026-12-24」' },
+                  { mode: 'off', label: '关闭自动分组', desc: '未移入手动分组的笔记统一放在「未分组」中' },
+                ] as Array<{ mode: AutoGroupBy; label: string; desc: string }>
+              ).map((option) => {
+                const selected = draftAutoGroupBy === option.mode;
+                return (
+                  <button
+                    key={option.mode}
+                    type="button"
+                    onClick={() => setDraftAutoGroupBy(option.mode)}
+                    className={`w-full flex items-center gap-2.5 p-2.5 rounded-[3px] border text-left transition-colors ${
+                      selected
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border hover:bg-accent/60'
+                    }`}
+                  >
+                    <CalendarClock
+                      className={`w-4 h-4 shrink-0 ${selected ? 'text-primary' : 'text-muted-foreground'}`}
+                    />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-xs font-medium text-foreground">{option.label}</span>
+                      <span className="block text-[11px] text-muted-foreground mt-0.5">{option.desc}</span>
+                    </span>
+                    {selected && <Check className="w-4 h-4 text-primary shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground mt-3 leading-relaxed">
+              未手动归组的笔记按所选周期自动归类；拖入（或通过笔记菜单移入）手动分组的笔记不再自动分组。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAutoRuleDialogOpen(false)}>
+              取消
+            </Button>
+            <Button onClick={handleSaveAutoRule}>保存</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -335,12 +335,14 @@ impl SettingsRepository {
             "custom-openai"
         };
 
-        // Upsert into settings table
+        // Upsert into settings table (keep provider/model columns in sync with custom config)
         sqlx::query(
             r#"
             INSERT INTO settings (id, provider, model, whisperModel, customOpenAIConfig)
             VALUES ('1', $1, $2, 'large-v3', $3)
             ON CONFLICT(id) DO UPDATE SET
+                provider = excluded.provider,
+                model = excluded.model,
                 customOpenAIConfig = excluded.customOpenAIConfig
             "#,
         )

@@ -1,11 +1,18 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { FileText, Sparkles } from 'lucide-react';
+import { FileText, Sparkles, Cpu } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { AudioPlayer, type AudioPlayerHandle } from '@/components/AudioPlayer';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
@@ -15,6 +22,7 @@ import { ModelConfig } from '@/components/ModelSettingsModal';
 // Custom hooks
 import { useMeetingData } from '@/hooks/meeting-details/useMeetingData';
 import { useSummaryGeneration } from '@/hooks/meeting-details/useSummaryGeneration';
+import { useSummaryModelOptions } from '@/hooks/meeting-details/useSummaryModelOptions';
 import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
@@ -29,6 +37,12 @@ import {
   type ReferenceFileText,
   type SummaryContext,
 } from '@/lib/meeting-notes';
+import {
+  SummarySpeedMode,
+  mergeModelOptions,
+  readRememberedSummaryModel,
+  writeRememberedSummaryModel,
+} from '@/lib/summary-preferences';
 import { SpeakerManagerDialog } from '@/components/MeetingDetails/SpeakerManagerDialog';
 import { SummaryContextDialog } from '@/components/MeetingDetails/SummaryContextDialog';
 
@@ -161,6 +175,31 @@ export default function PageContent({
   // Get model config from ConfigContext
   const { modelConfig, setModelConfig, isModelConfigLoading } = useConfig();
 
+  // Model chosen for this meeting's summary (one-off selection; defaults to global default model)
+  const [selectedSummaryModel, setSelectedSummaryModel] = useState<string>(
+    () => readRememberedSummaryModel(meeting.id) || modelConfig.model || ''
+  );
+  useEffect(() => {
+    setSelectedSummaryModel(readRememberedSummaryModel(meeting.id) || modelConfig.model || '');
+    // Only re-initialise when switching meetings
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meeting.id]);
+  useEffect(() => {
+    const remembered = readRememberedSummaryModel(meeting.id);
+    if (remembered) setSelectedSummaryModel(remembered);
+    else if (modelConfig.model) setSelectedSummaryModel(modelConfig.model);
+  }, [modelConfig.model, meeting.id]);
+
+  const handleSelectSummaryModel = useCallback((m: string) => {
+    setSelectedSummaryModel(m);
+    if (m.trim()) writeRememberedSummaryModel(meeting.id, m);
+  }, [meeting.id]);
+
+  const {
+    models: summaryModelOptions,
+    fetchRemoteModels: fetchSummaryModelOptions,
+  } = useSummaryModelOptions(selectedSummaryModel || modelConfig.model);
+
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   const templates = useTemplates();
@@ -215,6 +254,7 @@ export default function PageContent({
     updateMeetingTitle: meetingData.updateMeetingTitle,
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
+    selectedSummaryModel,
     readReferences: async (paths: string[]) => {
       const texts = await readReferenceFiles(paths);
       return texts
@@ -227,7 +267,7 @@ export default function PageContent({
   // Generate a summary using the dialog-provided context plus speaker roster
   // and the contents of any attached reference files.
   const handleGenerateWithContext = useCallback(
-    async (context: SummaryContext) => {
+    async (context: SummaryContext, modelOverride?: string, speedMode?: SummarySpeedMode) => {
       setSummaryContext(context);
       let roster: Awaited<ReturnType<typeof listMeetingSpeakers>> = [];
       try {
@@ -262,7 +302,9 @@ export default function PageContent({
       await summaryGeneration.handleGenerateSummary(
         composeSummaryContextPrompt(context, roster, referenceTexts),
         referenceContext,
-        context.referenceFiles.map((file) => file.path)
+        context.referenceFiles.map((file) => file.path),
+        modelOverride,
+        speedMode
       );
     },
     [meeting.id, summaryGeneration]
@@ -296,6 +338,34 @@ export default function PageContent({
   const handleTranscriptSegmentClick = useCallback((segment: TranscriptSegmentData) => {
     audioPlayerRef.current?.seekAndPlay(segment.timestamp);
   }, []);
+
+  const isSummaryBusy =
+    summaryGeneration.summaryStatus === 'processing'
+    || summaryGeneration.summaryStatus === 'summarizing'
+    || summaryGeneration.summaryStatus === 'regenerating';
+
+  const modelSlot = summaryModelOptions.length > 0 ? (
+    <Select
+      value={selectedSummaryModel || undefined}
+      onValueChange={handleSelectSummaryModel}
+      disabled={isSummaryBusy}
+    >
+      <SelectTrigger
+        className="h-8 w-[132px] @[34rem]:w-[168px] text-xs bg-background border-border gap-1.5 px-2.5"
+        title={`本次摘要使用的模型：${selectedSummaryModel}`}
+      >
+        <Cpu className="h-3.5 w-3.5 text-primary shrink-0" />
+        <SelectValue placeholder="选择模型" />
+      </SelectTrigger>
+      <SelectContent align="end">
+        {mergeModelOptions(summaryModelOptions, selectedSummaryModel).map((m) => (
+          <SelectItem key={m} value={m} className="text-xs">
+            {m}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ) : undefined;
 
   return (
     <motion.div
@@ -388,6 +458,8 @@ export default function PageContent({
               aiSummary={meetingData.aiSummary}
               summaryStatus={summaryGeneration.summaryStatus}
               summaryTiming={summaryGeneration.summaryTiming}
+              summaryProgressLabel={summaryGeneration.summaryProgressLabel}
+              modelSlot={modelSlot}
               transcripts={meetingData.transcripts}
               modelConfig={modelConfig}
               setModelConfig={setModelConfig}
@@ -430,6 +502,10 @@ export default function PageContent({
           || summaryGeneration.summaryStatus === 'regenerating'
         }
         onSubmit={handleGenerateWithContext}
+        modelOptions={summaryModelOptions}
+        selectedModel={selectedSummaryModel}
+        onSelectModel={handleSelectSummaryModel}
+        onFetchRemoteModels={fetchSummaryModelOptions}
       />
     </motion.div>
   );

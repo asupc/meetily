@@ -68,6 +68,11 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
                 data.temperature = customConfig.temperature || null;
                 data.topP = customConfig.topP || null;
                 data.model = customConfig.model || data.model;
+                data.availableModels = customConfig.models?.length
+                  ? customConfig.models
+                  : customConfig.model
+                    ? [customConfig.model]
+                    : [];
               }
             } catch (err) {
               console.error('Failed to fetch custom LLM config:', err);

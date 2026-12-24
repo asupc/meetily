@@ -31,6 +31,7 @@ pub struct ApiResponse<T> {
 pub struct Meeting {
     pub id: String,
     pub title: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -381,6 +382,7 @@ pub async fn api_get_meetings<R: Runtime>(
                 .map(|m| Meeting {
                     id: m.id,
                     title: m.title,
+                    created_at: m.created_at.0.to_rfc3339(),
                 })
                 .collect();
             Ok(result)
@@ -1218,6 +1220,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     max_tokens: Option<i32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
+    models: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
     let normalized_protocol = normalize_custom_protocol(protocol.as_deref())?;
     log_info!(
@@ -1261,17 +1264,36 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
         }
     }
 
+    let pool = state.db_manager.pool();
+    let existing_models = if models.is_none() {
+        SettingsRepository::get_custom_openai_config(pool)
+            .await
+            .ok()
+            .flatten()
+            .map(|c| c.models)
+            .unwrap_or_default()
+    } else {
+        models.unwrap_or_default()
+    };
+
+    let mut merged_models: Vec<String> = vec![model.trim().to_string()];
+    for item in existing_models {
+        let t = item.trim();
+        if !t.is_empty() && !merged_models.iter().any(|m| m == t) {
+            merged_models.push(t.to_string());
+        }
+    }
+
     let config = CustomOpenAIConfig {
         protocol: normalized_protocol,
         endpoint: endpoint.trim().to_string(),
         api_key: api_key.filter(|k| !k.trim().is_empty()),
         model: model.trim().to_string(),
+        models: merged_models,
         max_tokens,
         temperature,
         top_p,
     };
-
-    let pool = state.db_manager.pool();
 
     match SettingsRepository::save_custom_openai_config(pool, &config).await {
         Ok(()) => {
@@ -1304,23 +1326,121 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
 
     match SettingsRepository::get_custom_openai_config(pool).await {
         Ok(config) => {
-            if let Some(config) = &config {
+            if let Some(mut config) = config {
+                config.models = config.normalized_models();
                 log_info!(
                     "Custom LLM config loaded; protocol={}, endpoint_origin={}, model={}",
                     config.protocol,
                     url_origin_for_log(&config.endpoint),
                     config.model
                 );
+                Ok(Some(config))
             } else {
                 log_info!("No custom LLM config found");
+                Ok(None)
             }
-            Ok(config)
         }
         Err(e) => {
             log_error!("❌ Failed to get custom LLM config: {}", e);
             Err(format!("读取自定义模型配置失败：{}", e))
         }
     }
+}
+
+/// Lists models exposed by a custom OpenAI-compatible or Anthropic-compatible endpoint (`GET /models`).
+#[tauri::command]
+pub async fn api_list_custom_models<R: Runtime>(
+    _app: AppHandle<R>,
+    protocol: Option<String>,
+    endpoint: String,
+    api_key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let normalized_protocol = normalize_custom_protocol(protocol.as_deref())?;
+    if endpoint.trim().is_empty()
+        || (!endpoint.trim().starts_with("http://") && !endpoint.trim().starts_with("https://"))
+    {
+        return Err("端点 URL 必须以 http:// 或 https:// 开头".to_string());
+    }
+
+    let url = crate::summary::llm_client::build_models_url(&endpoint, &normalized_protocol);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败：{}", e))?;
+    let key = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(str::to_string);
+
+    let build_req = |bearer: bool| {
+        let mut req = client
+            .get(&url)
+            .header("Content-Type", "application/json")
+            .header("anthropic-version", "2023-06-01");
+        if let Some(ref k) = key {
+            if normalized_protocol == "openai" || bearer {
+                req = req.header("Authorization", format!("Bearer {}", k));
+            } else {
+                req = req.header("x-api-key", k.clone());
+            }
+        }
+        req
+    };
+
+    let mut response = build_req(false)
+        .send()
+        .await
+        .map_err(|e| format!("获取模型列表请求失败：{}", e))?;
+
+    // Some Anthropic-compatible relays only accept Bearer auth on /models
+    if normalized_protocol == "anthropic"
+        && matches!(response.status().as_u16(), 401 | 403)
+        && key.is_some()
+    {
+        response = build_req(true)
+            .send()
+            .await
+            .map_err(|e| format!("获取模型列表请求失败：{}", e))?;
+    }
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let short: String = body.chars().take(300).collect();
+        return Err(format!("获取模型列表失败（HTTP {}）：{}", status, short));
+    }
+
+    let json: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("解析模型列表响应失败：{}", e))?;
+
+    let arr = json
+        .get("data")
+        .and_then(|v| v.as_array())
+        .or_else(|| json.get("models").and_then(|v| v.as_array()))
+        .or_else(|| json.as_array());
+
+    let Some(items) = arr else {
+        return Err("模型列表响应中未找到 data 数组".to_string());
+    };
+
+    let mut models: Vec<String> = Vec::new();
+    for item in items {
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .or_else(|| item.get("name").and_then(|v| v.as_str()))
+            .or_else(|| item.as_str());
+        if let Some(raw) = id {
+            let t = raw.trim();
+            if !t.is_empty() && !models.iter().any(|m| m == t) {
+                models.push(t.to_string());
+            }
+        }
+    }
+    Ok(models)
 }
 
 /// Tests the connection to a custom OpenAI or Anthropic endpoint

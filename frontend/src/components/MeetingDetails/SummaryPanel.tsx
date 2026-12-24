@@ -6,7 +6,7 @@ import { EmptyStateSummary } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
 import { SummaryUpdaterButtonGroup } from './SummaryUpdaterButtonGroup';
-import { useEffect, useRef, useState, RefObject } from 'react';
+import { useEffect, useRef, useState, RefObject, ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Languages, ChevronDown, Clock } from 'lucide-react';
 import { formatDurationSeconds, formatLocalDateTime, resolveSummaryDurationSeconds, type SummaryTiming } from '@/lib/meeting-timing';
@@ -38,6 +38,8 @@ interface SummaryPanelProps {
   aiSummary: MeetingSummary | null;
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   summaryTiming?: SummaryTiming | null;
+  summaryProgressLabel?: string | null;
+  modelSlot?: ReactNode;
   transcripts: Transcript[];
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
@@ -70,6 +72,8 @@ export function SummaryPanel({
   aiSummary,
   summaryStatus,
   summaryTiming,
+  summaryProgressLabel,
+  modelSlot,
   transcripts,
   modelConfig,
   setModelConfig,
@@ -268,6 +272,7 @@ export function SummaryPanel({
               hasSummary={hasSummary}
               isModelConfigLoading={isModelConfigLoading}
               onOpenModelSettings={onOpenModelSettings}
+              modelSlot={modelSlot}
               languageSlot={transcripts.length > 0 || hasSummary ? languageSlot : undefined}
             />
           </div>
@@ -296,10 +301,13 @@ export function SummaryPanel({
       )}
 
       {isSummaryLoading ? (
-        <div className="flex items-center justify-center flex-1">
-          <div className="text-center">
+        <div className="flex items-center justify-center flex-1 px-6">
+          <div className="text-center max-w-md">
             <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary mb-4"></div>
             <p className="text-muted-foreground">正在生成 AI 摘要…</p>
+            {summaryProgressLabel && (
+              <p className="mt-2 text-xs text-foreground/80 leading-relaxed">{summaryProgressLabel}</p>
+            )}
           </div>
         </div>
       ) : !hasSummary ? (
@@ -335,7 +343,10 @@ export function SummaryPanel({
               summaryStatus === 'completed' ? 'bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300' :
                 'bg-primary/10 dark:bg-primary/20 text-signal-ink'
               }`}>
-              <p className="text-sm font-medium">{getSummaryStatusMessage(summaryStatus)}</p>
+              <p className="text-sm font-medium">
+                {getSummaryStatusMessage(summaryStatus)}
+                {isSummaryLoading && summaryProgressLabel ? `：${summaryProgressLabel}` : ''}
+              </p>
             </div>
           )}
         </div>

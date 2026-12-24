@@ -24,6 +24,7 @@ import {
   readMeetingSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 import { loadWorkflowPreferences } from '@/lib/workflow-preferences';
+import { readRememberedSummaryModel, readSummarySpeedMode } from '@/lib/summary-preferences';
 
 export interface ProofreadExecutionResult {
   meeting_id: string;
@@ -182,6 +183,10 @@ export async function triggerBackgroundSummaryGeneration(
     if (customConfig?.model) {
       modelName = customConfig.model;
     }
+    const rememberedModel = readRememberedSummaryModel(meetingId);
+    if (rememberedModel) {
+      modelName = rememberedModel;
+    }
   } else if (provider === 'ollama') {
     const models = await invoke<unknown[]>('get_ollama_models', {
       endpoint: rawConfig.ollamaEndpoint || null,
@@ -250,6 +255,7 @@ export async function triggerBackgroundSummaryGeneration(
     referenceContext,
     templateId,
     summaryLanguage,
+    speedMode: readSummarySpeedMode(),
   });
 }
 

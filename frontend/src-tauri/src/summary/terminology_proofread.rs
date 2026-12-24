@@ -7,12 +7,15 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, SqlitePool};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-const MAX_SEGMENTS_PER_BATCH: usize = 30;
-const MAX_CHARS_PER_BATCH: usize = 2800;
+const MAX_SEGMENTS_PER_BATCH: usize = 60;
+const MAX_CHARS_PER_BATCH: usize = 6000;
+const PROOFREAD_CONCURRENCY: usize = 4;
 
 static ACTIVE_PROOFREAD_TOKEN: LazyLock<Mutex<Option<CancellationToken>>> =
     LazyLock::new(|| Mutex::new(None));
@@ -218,7 +221,8 @@ fn build_prompts(
 2. 严禁改写原意、总结、润色口语、合并或拆分段落、增删无关内容。
 3. 严禁修改没有术语错误的片段。
 4. 必须严格输出合法 JSON 数组，不要包含任何解释说明或 Markdown 文本。
-5. 输出格式为：[{"i": 0, "t": "修正后的完整该段文本"}]，其中 i 为输入数组中的整数索引。如果本批次没有任何片段需要修改，直接输出 []。"#
+5. 输出格式为：[{"i": 0, "t": "修正后的完整该段文本"}]，其中 i 为输入数组中的整数索引。
+6. **只输出文本确实发生了修改的片段；没有改动的片段一律禁止输出，严禁把未修改的原文原样放进 JSON 里凑数！**如果本批次没有任何片段需要修改，直接输出 []。"#
         .to_string();
 
     let industries_line = if industry_names.is_empty() {
@@ -252,7 +256,7 @@ fn build_prompts(
         .unwrap_or_default();
 
     let user_prompt = format!(
-        "{}【所属行业】\n{}\n\n【行业术语与纠错词表】\n{}\n\n【待校对转录片段（JSON 数组）】\n{}\n\n请仅输出需要修改片段的 JSON 数组：",
+        "{}【所属行业】\n{}\n\n【行业术语与纠错词表】\n{}\n\n【待校对转录片段（JSON 数组）】\n{}\n\n请仅输出有改动的片段组成的 JSON 数组（未改动片段绝不输出，无改动输出 []）：",
         context_block, industries_line, vocab_block, segments_json
     );
 
@@ -398,8 +402,7 @@ pub async fn proofread_meeting_transcripts(
         .ok_or_else(|| "尚未配置 AI 摘要模型，请先在「设置 → 模型设置」中配置大语言模型".to_string())?;
 
     let provider_str = model_config.provider.trim().to_string();
-    let model_name = model_config.model.trim().to_string();
-    if provider_str.is_empty() || model_name.is_empty() {
+    if provider_str.is_empty() {
         return Err("尚未配置 AI 摘要模型，请先在「设置 → 模型设置」中完成配置".to_string());
     }
 
@@ -432,6 +435,7 @@ pub async fn proofread_meeting_transcripts(
 
     let (
         effective_provider,
+        model_name,
         custom_openai_endpoint,
         custom_openai_api_key,
         custom_openai_max_tokens,
@@ -447,8 +451,14 @@ pub async fn proofread_meeting_transcripts(
                 } else {
                     LLMProvider::CustomOpenAI
                 };
+                let resolved_model = if !cfg.model.trim().is_empty() {
+                    cfg.model.trim().to_string()
+                } else {
+                    model_config.model.trim().to_string()
+                };
                 (
                     resolved_provider,
+                    resolved_model,
                     Some(cfg.endpoint),
                     cfg.api_key,
                     cfg.max_tokens.map(|t| t as u32),
@@ -462,9 +472,20 @@ pub async fn proofread_meeting_transcripts(
             Err(e) => return Err(format!("读取自定义模型配置失败：{}", e)),
         }
     } else {
-        (provider.clone(), None, None, None, None, None)
+        (
+            provider.clone(),
+            model_config.model.trim().to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
     };
     let provider = effective_provider;
+    if model_name.is_empty() {
+        return Err("尚未配置摘要模型名称，请先在「设置 → 模型设置」中选择模型".to_string());
+    }
 
     let final_api_key = if provider.is_custom() {
         custom_openai_api_key.unwrap_or_default()
@@ -478,13 +499,14 @@ pub async fn proofread_meeting_transcripts(
     let total_batches = batches.len();
 
     info!(
-        "Starting LLM terminology proofreading for meeting {}: {} segments in {} batches using {}/{} ({} vocab entries)",
+        "Starting LLM terminology proofreading for meeting {}: {} segments in {} batches using {}/{} ({} vocab entries, concurrency={})",
         meeting_id,
         rows.len(),
         total_batches,
         provider_str,
         model_name,
-        clean_vocab.len()
+        clean_vocab.len(),
+        PROOFREAD_CONCURRENCY
     );
 
     emit_progress(
@@ -493,71 +515,140 @@ pub async fn proofread_meeting_transcripts(
         0,
         total_batches,
         5,
-        format!("正在准备术语校对（共 {} 个批次）...", total_batches),
+        format!("正在准备术语校对（共 {} 个批次，{} 路并发）...", total_batches, PROOFREAD_CONCURRENCY),
     );
 
-    let mut pending_updates: Vec<(String, String)> = Vec::new();
-    let mut skipped_batches = 0usize;
+    let client = Arc::new(client);
+    let semaphore = Arc::new(Semaphore::new(PROOFREAD_CONCURRENCY));
+    let clean_industries = Arc::new(clean_industries);
+    let clean_vocab = Arc::new(clean_vocab);
+    let clean_meeting_context = clean_meeting_context.map(Arc::new);
+    let provider_shared = Arc::new(provider);
+    let model_name_shared = Arc::new(model_name.clone());
+    let custom_openai_endpoint = custom_openai_endpoint.map(Arc::new);
 
+    // Outer Ok(Err(msg)) = fatal LLM/IO error; inner None = parse failed (skip batch).
+    type BatchOutcome = Option<Vec<(String, String)>>;
+    let mut join_set: JoinSet<Result<(usize, BatchOutcome), String>> = JoinSet::new();
     for (batch_idx, batch) in batches.iter().enumerate() {
+        let batch_owned: Vec<TranscriptRow> = batch.to_vec();
+        let client = Arc::clone(&client);
+        let permit_sem = Arc::clone(&semaphore);
+        let cancel_token = cancel_token.clone();
+        let provider = Arc::clone(&provider_shared);
+        let model_name = Arc::clone(&model_name_shared);
+        let api_key = final_api_key.clone();
+        let ollama_endpoint = ollama_endpoint.clone();
+        let custom_openai_endpoint = custom_openai_endpoint.clone();
+        let custom_openai_max_tokens = custom_openai_max_tokens;
+        let temperature = custom_openai_temperature.or(Some(0.1));
+        let custom_openai_top_p = custom_openai_top_p;
+        let app_data_dir = app_data_dir.clone();
+        let industries = Arc::clone(&clean_industries);
+        let vocab = Arc::clone(&clean_vocab);
+        let meeting_ctx = clean_meeting_context.clone();
+
+        join_set.spawn(async move {
+            let _permit = tokio::select! {
+                biased;
+                _ = cancel_token.cancelled() => return Err("已取消术语校对".to_string()),
+                permit = permit_sem.acquire_owned() => permit.map_err(|_| "术语校对并发许可已关闭".to_string())?,
+            };
+            if cancel_token.is_cancelled() {
+                return Err("已取消术语校对".to_string());
+            }
+
+            let (system_prompt, user_prompt) = build_prompts(
+                &industries,
+                &vocab,
+                meeting_ctx.as_deref().map(String::as_str),
+                &batch_owned,
+            );
+
+            let completion = generate_summary(
+                &client,
+                &provider,
+                &model_name,
+                &api_key,
+                &system_prompt,
+                &user_prompt,
+                ollama_endpoint.as_deref(),
+                custom_openai_endpoint.as_deref().map(String::as_str),
+                custom_openai_max_tokens,
+                temperature,
+                custom_openai_top_p,
+                app_data_dir.as_ref(),
+                Some(&cancel_token),
+            )
+            .await
+            .map_err(|e| {
+                if cancel_token.is_cancelled() || e.contains("cancelled") {
+                    "已取消术语校对".to_string()
+                } else {
+                    format!("第 {}/{} 批术语校对调用模型失败：{}", batch_idx + 1, total_batches, e)
+                }
+            })?;
+
+            match parse_proofread_updates(&completion.content, batch_owned.len()) {
+                Ok(items) => {
+                    let pairs: Vec<(String, String)> = items
+                        .into_iter()
+                        .filter_map(|(local_idx, text)| {
+                            let row = &batch_owned[local_idx];
+                            if row.transcript.trim() != text {
+                                Some((row.id.clone(), text))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    Ok((batch_idx, Some(pairs)))
+                }
+                Err(parse_err) => {
+                    warn!(
+                        "Batch {}/{} terminology proofread returned unparseable output ({}); keeping original segments",
+                        batch_idx + 1, total_batches, parse_err
+                    );
+                    Ok((batch_idx, None))
+                }
+            }
+        });
+    }
+
+    let mut pending_updates: Vec<(String, String)> = Vec::new();
+    let mut done_batches = 0usize;
+    let mut skipped_batches = 0usize;
+    while let Some(joined) = join_set.join_next().await {
         if cancel_token.is_cancelled() {
+            join_set.abort_all();
             return Err("已取消术语校对".to_string());
         }
-
-        let current_batch = batch_idx + 1;
-        let pct = ((batch_idx * 90) / total_batches.max(1) + 5).min(95) as u8;
+        match joined {
+            Ok(Ok((_idx, outcome))) => {
+                match outcome {
+                    Some(mut updates) => pending_updates.append(&mut updates),
+                    None => skipped_batches += 1,
+                }
+            }
+            Ok(Err(err)) => {
+                join_set.abort_all();
+                return Err(err);
+            }
+            Err(join_err) => {
+                join_set.abort_all();
+                return Err(format!("术语校对并发任务异常终止：{}", join_err));
+            }
+        }
+        done_batches += 1;
+        let pct = ((done_batches * 90) / total_batches.max(1) + 5).min(95) as u8;
         emit_progress(
             &app,
             &meeting_id,
-            current_batch,
+            done_batches,
             total_batches,
             pct,
-            format!("正在校对第 {}/{} 批转录片段...", current_batch, total_batches),
+            format!("术语校对进行中（已完成 {}/{} 批）...", done_batches, total_batches),
         );
-
-        let (system_prompt, user_prompt) = build_prompts(&clean_industries, &clean_vocab, clean_meeting_context.as_deref(), batch);
-
-        let completion = generate_summary(
-            &client,
-            &provider,
-            &model_name,
-            &final_api_key,
-            &system_prompt,
-            &user_prompt,
-            ollama_endpoint.as_deref(),
-            custom_openai_endpoint.as_deref(),
-            custom_openai_max_tokens,
-            custom_openai_temperature.or(Some(0.1)),
-            custom_openai_top_p,
-            app_data_dir.as_ref(),
-            Some(&cancel_token),
-        )
-        .await
-        .map_err(|e| {
-            if cancel_token.is_cancelled() || e.contains("cancelled") {
-                "已取消术语校对".to_string()
-            } else {
-                format!("第 {}/{} 批术语校对调用模型失败：{}", current_batch, total_batches, e)
-            }
-        })?;
-
-        match parse_proofread_updates(&completion.content, batch.len()) {
-            Ok(updates) => {
-                for (local_idx, corrected_text) in updates {
-                    let row = &batch[local_idx];
-                    if row.transcript.trim() != corrected_text {
-                        pending_updates.push((row.id.clone(), corrected_text));
-                    }
-                }
-            }
-            Err(parse_err) => {
-                warn!(
-                    "Batch {}/{} terminology proofread returned unparseable output ({}); keeping original segments",
-                    current_batch, total_batches, parse_err
-                );
-                skipped_batches += 1;
-            }
-        }
     }
 
     if cancel_token.is_cancelled() {

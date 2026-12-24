@@ -34,6 +34,7 @@ import type { SummaryTemplateInfo } from '@/lib/summary-templates';
 
 interface SummaryGeneratorButtonGroupProps {
  languageSlot?: ReactNode;
+ modelSlot?: ReactNode;
  modelConfig: ModelConfig;
  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
  onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
@@ -66,7 +67,8 @@ export function SummaryGeneratorButtonGroup({
  hasSummary = false,
  isModelConfigLoading = false,
  onOpenModelSettings,
- languageSlot
+ languageSlot,
+ modelSlot
 }: SummaryGeneratorButtonGroupProps) {
  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
  const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
@@ -149,6 +151,8 @@ export function SummaryGeneratorButtonGroup({
  )}
  </Button>
  )}
+
+ {modelSlot}
 
  {languageSlot}
 

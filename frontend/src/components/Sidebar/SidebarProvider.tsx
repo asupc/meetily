@@ -6,6 +6,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { recordingService } from '@/services/recordingService';
 import type { SummaryProcessResponse } from '@/types';
+import {
+  AutoGroupBy,
+  DEFAULT_GROUPING_CONFIG,
+  loadGroupingConfig,
+  saveGroupingConfig,
+  SidebarGroupingConfig,
+} from '@/lib/sidebar-grouping';
+import { toast } from 'sonner';
 
 
 
@@ -19,6 +27,7 @@ interface SidebarItem {
 export interface CurrentMeeting {
   id: string;
   title: string;
+  created_at?: string;
 }
 
 // Search result type for transcript search
@@ -65,6 +74,15 @@ interface SidebarContextType {
   // Refetch meetings from backend
   refetchMeetings: () => Promise<void>;
 
+  // Sidebar note grouping (manual folders + single active auto period rule)
+  groupingConfig: SidebarGroupingConfig;
+  isGroupingLoaded: boolean;
+  addManualGroup: (name: string) => string;
+  renameManualGroup: (groupId: string, name: string) => void;
+  deleteManualGroup: (groupId: string) => void;
+  setAutoGroupBy: (mode: AutoGroupBy) => void;
+  assignMeetingToGroup: (meetingId: string, groupId: string | null) => void;
+
 }
 
 const SidebarContext = createContext<SidebarContextType | null>(null);
@@ -95,6 +113,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [doodlePath, setDoodlePath] = useState<string | null>(null);
   const [doodleDate, setDoodleDate] = useState<string | null>(null);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
+  const [groupingConfig, setGroupingConfig] = useState<SidebarGroupingConfig>(DEFAULT_GROUPING_CONFIG);
+  const [isGroupingLoaded, setIsGroupingLoaded] = useState(false);
   const [sidebarItems, setSidebarItems] = useState<SidebarItem[]>([]);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -126,10 +146,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const fetchMeetings = React.useCallback(async () => {
     if (serverAddress) {
       try {
-        const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string }>;
+        const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string, created_at?: string }>;
         const transformedMeetings = meetings.map((meeting: any) => ({
           id: meeting.id,
-          title: meeting.title
+          title: meeting.title,
+          created_at: meeting.created_at
         }));
         setMeetings(transformedMeetings);
       } catch (error) {
@@ -199,6 +220,73 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
   };
+
+  // Load sidebar grouping config from local plugin-store
+  useEffect(() => {
+    let cancelled = false;
+    void loadGroupingConfig().then((config) => {
+      if (!cancelled) {
+        setGroupingConfig(config);
+        setIsGroupingLoaded(true);
+      }
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const persistGroupingConfig = React.useCallback((next: SidebarGroupingConfig) => {
+    setGroupingConfig(next);
+    void saveGroupingConfig(next).catch(() => {
+      toast.error('分组配置保存失败，重启后可能丢失本次修改');
+    });
+  }, []);
+
+  const addManualGroup = React.useCallback((name: string): string => {
+    const id = `grp-${crypto.randomUUID()}`;
+    const newGroup = { id, name: name.trim(), createdAt: new Date().toISOString() };
+    persistGroupingConfig({
+      ...groupingConfig,
+      // 新建的手动分组排在最上面，保证立即可见
+      manualGroups: [newGroup, ...groupingConfig.manualGroups],
+    });
+    return id;
+  }, [groupingConfig, persistGroupingConfig]);
+
+  const renameManualGroup = React.useCallback((groupId: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    persistGroupingConfig({
+      ...groupingConfig,
+      manualGroups: groupingConfig.manualGroups.map((g) =>
+        g.id === groupId ? { ...g, name: trimmed } : g
+      ),
+    });
+  }, [groupingConfig, persistGroupingConfig]);
+
+  const deleteManualGroup = React.useCallback((groupId: string) => {
+    const nextAssignments: Record<string, string> = {};
+    for (const [meetingId, gid] of Object.entries(groupingConfig.assignments)) {
+      if (gid !== groupId) nextAssignments[meetingId] = gid;
+    }
+    persistGroupingConfig({
+      ...groupingConfig,
+      manualGroups: groupingConfig.manualGroups.filter((g) => g.id !== groupId),
+      assignments: nextAssignments,
+    });
+  }, [groupingConfig, persistGroupingConfig]);
+
+  const setAutoGroupBy = React.useCallback((mode: AutoGroupBy) => {
+    persistGroupingConfig({ ...groupingConfig, autoGroupBy: mode });
+  }, [groupingConfig, persistGroupingConfig]);
+
+  const assignMeetingToGroup = React.useCallback((meetingId: string, groupId: string | null) => {
+    const nextAssignments = { ...groupingConfig.assignments };
+    if (groupId && groupingConfig.manualGroups.some((g) => g.id === groupId)) {
+      nextAssignments[meetingId] = groupId;
+    } else {
+      delete nextAssignments[meetingId];
+    }
+    persistGroupingConfig({ ...groupingConfig, assignments: nextAssignments });
+  }, [groupingConfig, persistGroupingConfig]);
 
   // Update current meeting when on home page
   useEffect(() => {
@@ -382,6 +470,13 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       startSummaryPolling,
       stopSummaryPolling,
       refetchMeetings: fetchMeetings,
+      groupingConfig,
+      isGroupingLoaded,
+      addManualGroup,
+      renameManualGroup,
+      deleteManualGroup,
+      setAutoGroupBy,
+      assignMeetingToGroup,
 
     }}>
       {children}

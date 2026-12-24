@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { mergeModelOptions } from '@/lib/summary-preferences';
 
 export type { ModelConfig, CustomServiceProtocol };
 
@@ -87,6 +88,15 @@ export function ModelSettingsModal({
   const [isAdvancedOpen, setIsAdvancedOpen] = useState<boolean>(false);
   const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [candidateModels, setCandidateModels] = useState<string[]>(() =>
+    modelConfig.availableModels?.length
+      ? modelConfig.availableModels
+      : modelName.trim()
+        ? [modelName.trim()]
+        : []
+  );
+  const [isFetchingModels, setIsFetchingModels] = useState<boolean>(false);
+  const [modelsMessage, setModelsMessage] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -122,6 +132,9 @@ export function ModelSettingsModal({
     if (modelConfig.topP !== undefined) {
       setTopP(modelConfig.topP !== null ? String(modelConfig.topP) : '');
     }
+    if (modelConfig.availableModels !== undefined) {
+      setCandidateModels(modelConfig.availableModels);
+    }
   }, [
     modelConfig.provider,
     modelConfig.customProtocol,
@@ -132,6 +145,7 @@ export function ModelSettingsModal({
     modelConfig.temperature,
     modelConfig.topP,
     modelConfig.model,
+    modelConfig.availableModels,
   ]);
 
   // Load saved custom service config directly if parent didn't pre-load it
@@ -148,12 +162,20 @@ export function ModelSettingsModal({
           maxTokens?: number | null;
           temperature?: number | null;
           topP?: number | null;
+          models?: string[] | null;
         } | null;
         if (cancelled || !customConfig) return;
         const resolvedProto = resolveCustomProtocol(modelConfig.provider, customConfig.protocol);
         setProtocol(resolvedProto);
         setEndpoint(customConfig.endpoint || '');
         setModelName(customConfig.model || '');
+        setCandidateModels(
+          customConfig.models?.length
+            ? customConfig.models
+            : customConfig.model
+              ? [customConfig.model]
+              : []
+        );
         setApiKey(customConfig.apiKey || '');
         setMaxTokens(customConfig.maxTokens != null ? String(customConfig.maxTokens) : '');
         setTemperature(customConfig.temperature != null ? String(customConfig.temperature) : '');
@@ -225,6 +247,37 @@ export function ModelSettingsModal({
     }
   };
 
+  const handleFetchModels = async () => {
+    if (!endpoint.trim() || endpointHasSchemeError) {
+      toast.error('请先填写有效的端点 URL');
+      return;
+    }
+    setIsFetchingModels(true);
+    setModelsMessage(null);
+    try {
+      const fetched = await invoke<string[]>('api_list_custom_models', {
+        protocol,
+        endpoint: endpoint.trim(),
+        apiKey: apiKey.trim() || null,
+      });
+      if (!fetched || fetched.length === 0) {
+        setModelsMessage('服务端未返回可用模型，可手动填写模型名称。');
+        return;
+      }
+      setCandidateModels((prev) => mergeModelOptions([...prev, ...fetched], modelName.trim() || fetched[0]));
+      if (!modelName.trim()) {
+        setModelName(fetched[0]);
+      }
+      setModelsMessage(`已从服务端获取 ${fetched.length} 个模型。点击下方标签可切换默认模型，点 × 移除不需要的候选。`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setModelsMessage(msg);
+      toast.error('拉取模型列表失败', { description: msg });
+    } finally {
+      setIsFetchingModels(false);
+    }
+  };
+
   const handleSave = async () => {
     if (isFormInvalid) {
       toast.error('请填写有效的端点 URL 和模型名称');
@@ -251,11 +304,13 @@ export function ModelSettingsModal({
 
     setIsSaving(true);
     try {
+      const cleanModels = mergeModelOptions(candidateModels, modelName.trim());
       await invoke('api_save_custom_openai_config', {
         protocol,
         endpoint: endpoint.trim(),
         apiKey: apiKey.trim() || null,
         model: modelName.trim(),
+        models: cleanModels,
         maxTokens: parsedMaxTokens,
         temperature: parsedTemperature,
         topP: parsedTopP,
@@ -274,6 +329,7 @@ export function ModelSettingsModal({
         maxTokens: parsedMaxTokens,
         temperature: parsedTemperature,
         topP: parsedTopP,
+        availableModels: cleanModels,
       };
 
       setModelConfig(updatedConfig);
@@ -406,8 +462,21 @@ export function ModelSettingsModal({
           )}
         </div>
 
-        <div className="space-y-1">
-          <Label htmlFor="custom-model">模型名称 *</Label>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="custom-model">默认模型名称 *</Label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2.5 text-xs gap-1.5"
+              onClick={() => void handleFetchModels()}
+              disabled={isFetchingModels || !endpoint.trim() || endpointHasSchemeError}
+            >
+              <RefreshCw className={cn('h-3 w-3', isFetchingModels && 'animate-spin')} />
+              {isFetchingModels ? '拉取中…' : '拉取供应商模型'}
+            </Button>
+          </div>
           <Input
             id="custom-model"
             value={modelName}
@@ -422,8 +491,55 @@ export function ModelSettingsModal({
             }
           />
           <p className="text-xs text-muted-foreground">
-            请求自定义服务端时传递的模型标识名称
+            默认使用的模型标识；下方候选模型会在「生成摘要」弹窗和模型下拉框中供你按需选用。
           </p>
+
+          {candidateModels.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              <span className="text-xs text-muted-foreground">候选模型（{candidateModels.length} 个，点击设为默认）：</span>
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto custom-scrollbar rounded-md border border-border/70 bg-muted/20 p-2">
+                {candidateModels.map((m) => {
+                  const isDefault = m === modelName.trim();
+                  return (
+                    <span
+                      key={m}
+                      className={cn(
+                        'inline-flex items-center rounded-md border text-xs transition-colors',
+                        isDefault
+                          ? 'border-primary bg-primary/10 text-primary font-medium'
+                          : 'border-border bg-background text-foreground hover:border-primary/50'
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModelName(m);
+                          setTestResult(null);
+                        }}
+                        className="px-2 py-1 cursor-pointer max-w-[260px] truncate"
+                        title={isDefault ? `${m}（当前默认模型）` : `点击设为默认：${m}`}
+                      >
+                        {m}
+                        {isDefault && <span className="ml-1.5 text-[10px] opacity-80">默认</span>}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCandidateModels((prev) => prev.filter((x) => x !== m))}
+                        className="pr-1.5 pl-0.5 py-1 text-muted-foreground hover:text-red-500 cursor-pointer"
+                        aria-label={`移除候选模型 ${m}`}
+                        title={`从候选列表移除 ${m}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {modelsMessage && (
+            <p className="text-xs text-muted-foreground leading-relaxed">{modelsMessage}</p>
+          )}
         </div>
 
         <div className="space-y-1">

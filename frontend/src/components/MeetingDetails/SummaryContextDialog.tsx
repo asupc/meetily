@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Sparkles, FilePlus2, X } from 'lucide-react';
+import { Sparkles, FilePlus2, X, RefreshCw, Cpu, Gauge } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -15,6 +15,13 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   EMPTY_SUMMARY_CONTEXT,
   hasSummaryContext,
   normaliseSummaryContext,
@@ -22,6 +29,13 @@ import {
   selectReferenceFiles,
   type SummaryContext,
 } from '@/lib/meeting-notes';
+import {
+  SUMMARY_SPEED_OPTIONS,
+  SummarySpeedMode,
+  mergeModelOptions,
+  readSummarySpeedMode,
+  writeSummarySpeedMode,
+} from '@/lib/summary-preferences';
 
 interface SummaryContextDialogProps {
   open: boolean;
@@ -29,7 +43,11 @@ interface SummaryContextDialogProps {
   meetingId: string;
   initialContext: SummaryContext;
   isSubmitting?: boolean;
-  onSubmit: (context: SummaryContext) => Promise<void>;
+  onSubmit: (context: SummaryContext, modelOverride?: string, speedMode?: SummarySpeedMode) => Promise<void>;
+  modelOptions?: string[];
+  selectedModel?: string;
+  onSelectModel?: (model: string) => void;
+  onFetchRemoteModels?: () => Promise<string[]>;
 }
 
 export function SummaryContextDialog({
@@ -39,14 +57,50 @@ export function SummaryContextDialog({
   initialContext,
   isSubmitting = false,
   onSubmit,
+  modelOptions = [],
+  selectedModel = '',
+  onSelectModel,
+  onFetchRemoteModels,
 }: SummaryContextDialogProps) {
   const [context, setContext] = useState<SummaryContext>(EMPTY_SUMMARY_CONTEXT);
   const [remember, setRemember] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [localModel, setLocalModel] = useState(selectedModel);
+  const [localSpeed, setLocalSpeed] = useState<SummarySpeedMode>(() => readSummarySpeedMode());
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   useEffect(() => {
-    if (open) setContext(normaliseSummaryContext(initialContext));
-  }, [open, initialContext]);
+    if (open) {
+      setContext(normaliseSummaryContext(initialContext));
+      setLocalModel(selectedModel);
+      setLocalSpeed(readSummarySpeedMode());
+    }
+  }, [open, initialContext, selectedModel]);
+
+  const effectiveModelChoices = mergeModelOptions(modelOptions, localModel);
+  const speedHint = SUMMARY_SPEED_OPTIONS.find((o) => o.value === localSpeed)?.hint;
+
+  const handlePullModels = async () => {
+    if (!onFetchRemoteModels) return;
+    setFetchingModels(true);
+    try {
+      const fetched = await onFetchRemoteModels();
+      if (fetched.length > 0) {
+        toast.success(`已获取 ${fetched.length} 个可用模型`);
+        if (!fetched.includes(localModel) && !selectedModel) {
+          setLocalModel(fetched[0]);
+        }
+      } else {
+        toast.info('服务端未返回可用模型');
+      }
+    } catch (err) {
+      toast.error('拉取模型列表失败', {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
 
   const update = (key: 'topics' | 'participants' | 'background' | 'references', value: string) =>
     setContext((prev) => ({ ...prev, [key]: value }));
@@ -84,7 +138,10 @@ export function SummaryContextDialog({
       if (remember && hasSummaryContext(context)) {
         await saveSummaryContext(meetingId, context);
       }
-      await onSubmit(context);
+      const finalModel = localModel.trim();
+      writeSummarySpeedMode(localSpeed);
+      onSelectModel?.(finalModel);
+      await onSubmit(context, finalModel || undefined, localSpeed);
       onOpenChange(false);
     } finally {
       setSaving(false);
@@ -107,6 +164,69 @@ export function SummaryContextDialog({
         </DialogHeader>
 
         <div className="space-y-4 overflow-y-auto custom-scrollbar pr-1">
+          <div className="rounded-lg border border-border bg-muted/25 p-3 space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="flex items-center gap-1.5 text-xs font-medium">
+                  <Cpu className="h-3.5 w-3.5 text-primary" />
+                  本次使用模型
+                </Label>
+                {onFetchRemoteModels && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                    onClick={() => void handlePullModels()}
+                    disabled={fetchingModels || busy}
+                    title="从当前供应商拉取最新模型列表"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${fetchingModels ? 'animate-spin' : ''}`} />
+                    拉取模型
+                  </Button>
+                )}
+              </div>
+              <Select value={localModel} onValueChange={setLocalModel} disabled={busy}>
+                <SelectTrigger className="h-8 text-xs bg-background">
+                  <SelectValue placeholder="选择模型" />
+                </SelectTrigger>
+                <SelectContent>
+                  {effectiveModelChoices.map((m) => (
+                    <SelectItem key={m} value={m} className="text-xs">
+                      {m}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="flex items-center gap-1.5 text-xs font-medium">
+                <Gauge className="h-3.5 w-3.5 text-primary" />
+                生成速度档位
+              </Label>
+              <Select
+                value={localSpeed}
+                onValueChange={(v) => setLocalSpeed(v as SummarySpeedMode)}
+                disabled={busy}
+              >
+                <SelectTrigger className="h-8 text-xs bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SUMMARY_SPEED_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {speedHint && (
+                <p className="text-[11px] text-muted-foreground leading-relaxed">{speedHint}</p>
+              )}
+            </div>
+          </div>
+
           <div className="space-y-1.5">
             <Label htmlFor="summary-topics">关键主题</Label>
             <Textarea

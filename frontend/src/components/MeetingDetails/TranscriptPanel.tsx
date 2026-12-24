@@ -2,6 +2,8 @@
 
 import { Transcript, TranscriptSegmentData } from '@/types';
 import type { SummaryContext } from '@/lib/meeting-notes';
+import { useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { useRouter } from 'next/navigation';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { RetranscribeDialog } from './RetranscribeDialog';
@@ -83,6 +85,8 @@ export function TranscriptPanel({
   const [activeJob, setActiveJob] = useState<ActiveRetranscriptionStatus | null>(null);
   const [isCancellingJob, setIsCancellingJob] = useState(false);
   const [transcriptionTiming, setTranscriptionTiming] = useState<TranscriptionTiming | null>(null);
+  const router = useRouter();
+  const { meetings, setCurrentMeeting } = useSidebar();
 
   const refreshTranscriptionTiming = useCallback(async () => {
     if (!meetingId) {
@@ -190,6 +194,14 @@ export function TranscriptPanel({
       console.warn('Failed to cancel retranscription:', err);
     }
   }, []);
+
+  const handleGoToActiveJob = useCallback(() => {
+    if (!activeJob) return;
+    const targetId = activeJob.meeting_id;
+    const targetMeeting = meetings.find((m) => m.id === targetId);
+    setCurrentMeeting({ id: targetId, title: targetMeeting?.title ?? '' });
+    router.push(`/meeting-details?id=${encodeURIComponent(targetId)}`);
+  }, [activeJob, meetings, setCurrentMeeting, router]);
 
   const handleRetranscribeComplete = useCallback(async () => {
     void refreshTranscriptionTiming();
@@ -303,16 +315,27 @@ export function TranscriptPanel({
               另一个会议正在后台转录中（{Math.round(activeJob.progress_percentage)}%），完成后即可转录当前会议。
             </span>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-6 px-2 text-xs text-amber-800 dark:text-amber-300 hover:bg-amber-500/15 shrink-0"
-            disabled={isCancellingJob}
-            onClick={() => void handleCancelActiveJob()}
-          >
-            {isCancellingJob ? '取消中…' : '取消该任务'}
-          </Button>
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs text-amber-800 dark:text-amber-300 hover:bg-amber-500/15"
+              onClick={handleGoToActiveJob}
+            >
+              前往查看
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs text-amber-800 dark:text-amber-300 hover:bg-amber-500/15"
+              disabled={isCancellingJob}
+              onClick={() => void handleCancelActiveJob()}
+            >
+              {isCancellingJob ? '取消中…' : '取消该任务'}
+            </Button>
+          </div>
         </div>
       )}
 

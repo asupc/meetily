@@ -2,6 +2,8 @@ use reqwest::{header, Client};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use log::{info, warn};
@@ -136,6 +138,72 @@ pub fn build_anthropic_messages_url(endpoint: &str) -> String {
     }
 }
 
+/// Build the `/models` list endpoint matching the same protocol root as chat/messages.
+pub fn build_models_url(endpoint: &str, protocol: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if trimmed.ends_with("/models") {
+        return trimmed.to_string();
+    }
+    if protocol.eq_ignore_ascii_case("anthropic") {
+        let messages_url = build_anthropic_messages_url(trimmed);
+        let base = messages_url.trim_end_matches("/messages");
+        format!("{}/models", base)
+    } else {
+        let chat_url = build_openai_chat_completions_url(trimmed);
+        let base = chat_url.trim_end_matches("/chat/completions");
+        format!("{}/models", base)
+    }
+}
+
+/// Shared, thread-safe progress state surfaced to the UI during summary generation.
+#[derive(Debug)]
+pub(crate) struct SummaryProgressState {
+    stage_label: Mutex<String>,
+    generated_chars: AtomicUsize,
+    thinking_chars: AtomicUsize,
+}
+
+impl SummaryProgressState {
+    pub(crate) fn new(initial_stage: &str) -> Self {
+        Self {
+            stage_label: Mutex::new(initial_stage.to_string()),
+            generated_chars: AtomicUsize::new(0),
+            thinking_chars: AtomicUsize::new(0),
+        }
+    }
+
+    pub(crate) fn set_stage(&self, stage: impl Into<String>) {
+        if let Ok(mut guard) = self.stage_label.lock() {
+            *guard = stage.into();
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> (String, usize, usize) {
+        let label = self
+            .stage_label
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        (
+            label,
+            self.generated_chars.load(Ordering::Relaxed),
+            self.thinking_chars.load(Ordering::Relaxed),
+        )
+    }
+
+    fn add_chars(&self, count: usize) {
+        if count > 0 {
+            self.generated_chars.fetch_add(count, Ordering::Relaxed);
+        }
+    }
+
+    fn add_thinking_chars(&self, count: usize) {
+        if count > 0 {
+            self.thinking_chars.fetch_add(count, Ordering::Relaxed);
+        }
+    }
+}
+
 // Claude-specific response structure
 #[derive(Deserialize, Debug)]
 pub struct ClaudeChatResponse {
@@ -151,13 +219,16 @@ pub struct ClaudeChatContent {
 
 impl ClaudeChatResponse {
     fn completion(&self) -> Option<LlmCompletion> {
-        let content = self
+        let parts: Vec<&str> = self
             .content
             .iter()
-            .find(|block| block.block_type == "text")
-            .and_then(|block| block.text.as_deref())?
-            .trim()
-            .to_string();
+            .filter(|block| block.block_type == "text")
+            .filter_map(|block| block.text.as_deref())
+            .collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let content = parts.join("\n").trim().to_string();
         Some(LlmCompletion {
             content,
             reasoning_stripped: self.content.iter().any(|block| {
@@ -308,6 +379,42 @@ pub(crate) async fn generate_summary(
     top_p: Option<f32>,
     app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
+) -> Result<LlmCompletion, String> {
+    generate_summary_with_progress(
+        client,
+        provider,
+        model_name,
+        api_key,
+        system_prompt,
+        user_prompt,
+        ollama_endpoint,
+        custom_openai_endpoint,
+        max_tokens,
+        temperature,
+        top_p,
+        app_data_dir,
+        cancellation_token,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn generate_summary_with_progress(
+    client: &Client,
+    provider: &LLMProvider,
+    model_name: &str,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    ollama_endpoint: Option<&str>,
+    custom_openai_endpoint: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    app_data_dir: Option<&PathBuf>,
+    cancellation_token: Option<&CancellationToken>,
+    progress: Option<&SummaryProgressState>,
 ) -> Result<LlmCompletion, String> {
     // Check if cancelled before starting
     if let Some(token) = cancellation_token {
@@ -461,100 +568,154 @@ pub(crate) async fn generate_summary(
 
     info!("🐞 LLM Request to {}: model={}", provider_name(provider), model_name);
 
-    // Send request with timeout and cancellation support
-    let request_future = client
-        .post(api_url.clone())
-        .headers(headers.clone())
-        .json(&request_body)
-        .timeout(REQUEST_TIMEOUT_DURATION)
-        .send();
+    // Prefer streaming SSE so long generations stream tokens immediately, avoid gateway idle
+    // timeouts, and surface live character progress. Non-SSE responses (e.g. servers that ignore
+    // `stream: true`) are parsed as regular JSON transparently.
+    let mut stream_body = request_body.clone();
+    if let Some(obj) = stream_body.as_object_mut() {
+        obj.insert("stream".to_string(), serde_json::Value::Bool(true));
+    }
 
-    // Use tokio::select to race between cancellation and request completion
-    let response = if let Some(token) = cancellation_token {
-        tokio::select! {
-            result = request_future => {
-                result.map_err(|e| {
-                    if e.is_timeout() {
-                        format!(
-                            "大模型请求在 {} 秒后超时",
-                            REQUEST_TIMEOUT_DURATION.as_secs()
-                        )
-                    } else {
-                        format!("向大模型发送请求失败：{}", e)
-                    }
-                })?
-            }
-            _ = token.cancelled() => {
-                return Err("Summary generation was cancelled".to_string());
-            }
-        }
-    } else {
-        request_future.await.map_err(|e| {
-            if e.is_timeout() {
-                format!(
-                    "大模型请求在 {} 秒后超时",
-                    REQUEST_TIMEOUT_DURATION.as_secs()
-                )
-            } else {
-                format!("向大模型发送请求失败：{}", e)
-            }
-        })?
-    };
+    let mut body_to_send = stream_body;
+    let mut ollama_effort_retried = false;
+    let mut nonstream_fallback_done = false;
+    let mut sampling_param_retried = false;
 
-    let response = if response.status().is_success() {
-        response
-    } else {
-        let status = response.status();
-        let error_body = await_or_cancel(response.text(), cancellation_token)
-            .await?
-            .unwrap_or_else(|error| format!("读取大模型错误响应体失败：{error}"));
-        if provider != &LLMProvider::Ollama || !ollama_rejects_reasoning_effort(status, &error_body) {
-            warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
-            return Err(format!(
-                "大模型 API 请求失败（HTTP {}）：{}",
-                status, error_body
-            ));
+    let response = loop {
+        let resp = post_chat_request(
+            client,
+            &api_url,
+            &headers,
+            &body_to_send,
+            cancellation_token,
+        )
+        .await?;
+        if resp.status().is_success() {
+            break resp;
         }
 
-        warn!("Ollama rejected reasoning_effort; retrying once without it");
-        let mut retry_body = request_body;
-        retry_body
-            .as_object_mut()
-            .ok_or_else(|| "准备 Ollama 兼容性重试请求失败".to_string())?
-            .remove("reasoning_effort");
-        let retry_future = client
-            .post(api_url)
-            .headers(headers)
-            .json(&retry_body)
-            .timeout(REQUEST_TIMEOUT_DURATION)
-            .send();
-        await_or_cancel(retry_future, cancellation_token)
-            .await?
-            .map_err(|e| {
-                if e.is_timeout() {
-                    format!(
-                        "大模型重试请求在 {} 秒后超时",
-                        REQUEST_TIMEOUT_DURATION.as_secs()
-                    )
-                } else {
-                    format!("向大模型发送重试请求失败：{}", e)
+        let status = resp.status();
+        let error_body = read_response_text(resp, cancellation_token).await?;
+
+        if !ollama_effort_retried
+            && provider == &LLMProvider::Ollama
+            && ollama_rejects_reasoning_effort(status, &error_body)
+        {
+            ollama_effort_retried = true;
+            warn!("Ollama rejected reasoning_effort; retrying once without it");
+            if let Some(obj) = body_to_send.as_object_mut() {
+                obj.remove("reasoning_effort");
+            }
+            continue;
+        }
+
+        if !nonstream_fallback_done && stream_param_rejected(status, &error_body) {
+            nonstream_fallback_done = true;
+            info!("Provider rejected stream parameter; falling back to non-streaming request");
+            body_to_send = request_body.clone();
+            continue;
+        }
+
+        if !sampling_param_retried && matches!(status.as_u16(), 400 | 422) {
+            if let Some(field) = rejected_sampling_field(&error_body) {
+                sampling_param_retried = true;
+                warn!("Provider rejected {} value; retrying once without it", field);
+                if let Some(obj) = body_to_send.as_object_mut() {
+                    obj.remove(field);
                 }
-            })?
-    };
+                continue;
+            }
+        }
 
-    if !response.status().is_success() {
-        let status = response.status();
-        let error_body = await_or_cancel(response.text(), cancellation_token)
-            .await?
-            .unwrap_or_else(|error| format!("读取大模型错误响应体失败：{error}"));
         warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
         return Err(format!(
             "大模型 API 请求失败（HTTP {}）：{}",
             status, error_body
         ));
-    }
+    };
 
-    // Parse response based on protocol
+    let is_sse = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
+        .unwrap_or(false);
+
+    if is_sse {
+        parse_sse_stream(response, provider, progress, cancellation_token).await
+    } else {
+        parse_nonstream_response(response, provider, cancellation_token).await
+    }
+}
+
+async fn post_chat_request(
+    client: &Client,
+    api_url: &str,
+    headers: &header::HeaderMap,
+    body: &serde_json::Value,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<reqwest::Response, String> {
+    let request_future = client
+        .post(api_url.to_string())
+        .headers(headers.clone())
+        .json(body)
+        .timeout(REQUEST_TIMEOUT_DURATION)
+        .send();
+
+    await_or_cancel(request_future, cancellation_token)
+        .await?
+        .map_err(|e| {
+            if e.is_timeout() {
+                format!("大模型请求在 {} 秒后超时", REQUEST_TIMEOUT_DURATION.as_secs())
+            } else {
+                format!("向大模型发送请求失败：{}", e)
+            }
+        })
+}
+
+async fn read_response_text(
+    response: reqwest::Response,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<String, String> {
+    await_or_cancel(response.text(), cancellation_token)
+        .await?
+        .map_err(|error| format!("读取大模型响应失败：{error}"))
+}
+
+fn rejected_sampling_field(body: &str) -> Option<&'static str> {
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("top_p") {
+        Some("top_p")
+    } else if lower.contains("temperature") {
+        Some("temperature")
+    } else {
+        None
+    }
+}
+
+fn stream_param_rejected(status: reqwest::StatusCode, body: &str) -> bool {
+    if !matches!(status.as_u16(), 400 | 404 | 422) {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    lower.contains("stream")
+        && [
+            "not support",
+            "unsupported",
+            "unrecognized",
+            "unknown",
+            "does not",
+            "invalid stream",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw))
+}
+
+async fn parse_nonstream_response(
+    response: reqwest::Response,
+    provider: &LLMProvider,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<LlmCompletion, String> {
     if provider.is_anthropic_protocol() {
         let chat_response = await_or_cancel(
             response.json::<ClaudeChatResponse>(),
@@ -565,10 +726,9 @@ pub(crate) async fn generate_summary(
 
         info!("🐞 LLM Response received from {}", provider_name(provider));
 
-        let completion = chat_response
+        chat_response
             .completion()
-            .ok_or("大模型响应中未包含文本内容")?;
-        Ok(completion)
+            .ok_or_else(|| "大模型响应中未包含文本内容".to_string())
     } else {
         let chat_response = await_or_cancel(
             response.json::<ChatResponse>(),
@@ -580,6 +740,223 @@ pub(crate) async fn generate_summary(
         info!("🐞 LLM Response received from {}", provider_name(provider));
         chat_response.completion()
     }
+}
+
+fn process_sse_payload(
+    payload: &str,
+    is_anthropic: bool,
+    content: &mut String,
+    saw_text_block: &mut bool,
+    reasoning_stripped: &mut bool,
+    progress: Option<&SummaryProgressState>,
+) -> Result<(), String> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() || trimmed == "[DONE]" {
+        return Ok(());
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Ok(());
+    };
+
+    if is_anthropic {
+        match value.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+            "content_block_start" => {
+                if let Some(block) = value.get("content_block") {
+                    match block.get("type").and_then(|v| v.as_str()) {
+                        Some("thinking") | Some("redacted_thinking") => *reasoning_stripped = true,
+                        Some("text") => {
+                            *saw_text_block = true;
+                            if let Some(text) = block.get("text").and_then(|v| v.as_str()) {
+                                if !text.is_empty() {
+                                    content.push_str(text);
+                                    if let Some(p) = progress {
+                                        p.add_chars(text.chars().count());
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "content_block_delta" => {
+                if let Some(delta) = value.get("delta") {
+                    match delta.get("type").and_then(|v| v.as_str()) {
+                        Some("text_delta") => {
+                            if let Some(text) = delta.get("text").and_then(|v| v.as_str()) {
+                                content.push_str(text);
+                                if let Some(p) = progress {
+                                    p.add_chars(text.chars().count());
+                                }
+                            }
+                        }
+                        Some("thinking_delta") => {
+                            *reasoning_stripped = true;
+                            if let Some(t) = delta.get("thinking").and_then(|v| v.as_str()) {
+                                if let Some(p) = progress {
+                                    p.add_thinking_chars(t.chars().count());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "error" => {
+                let raw = value
+                    .get("error")
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| value.to_string());
+                let short: String = raw.chars().take(300).collect();
+                return Err(format!("大模型流式返回错误：{}", short));
+            }
+            _ => {}
+        }
+    } else {
+        if value.get("error").is_some() && value.get("choices").is_none() {
+            let raw = value
+                .get("error")
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            let short: String = raw.chars().take(300).collect();
+            return Err(format!("大模型流式返回错误：{}", short));
+        }
+        if let Some(choice) = value
+            .get("choices")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+        {
+            if let Some(delta) = choice.get("delta") {
+                let mut delta_chars = 0usize;
+                if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
+                    content.push_str(text);
+                    delta_chars += text.chars().count();
+                }
+                let mut think_delta_chars = 0usize;
+                for key in ["reasoning_content", "reasoning"] {
+                    if let Some(t) = delta.get(key).and_then(|v| v.as_str()) {
+                        if !t.trim().is_empty() {
+                            *reasoning_stripped = true;
+                            think_delta_chars += t.chars().count();
+                        }
+                    }
+                }
+                if think_delta_chars > 0 {
+                    if let Some(p) = progress {
+                        p.add_thinking_chars(think_delta_chars);
+                    }
+                }
+                if delta_chars > 0 {
+                    if let Some(p) = progress {
+                        p.add_chars(delta_chars);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn parse_sse_stream(
+    mut response: reqwest::Response,
+    provider: &LLMProvider,
+    progress: Option<&SummaryProgressState>,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<LlmCompletion, String> {
+    let is_anthropic = provider.is_anthropic_protocol();
+    let mut buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut data_lines: Vec<String> = Vec::new();
+    let mut content = String::new();
+    let mut saw_text_block = false;
+    let mut reasoning_stripped = false;
+    let mut saw_any_event = false;
+
+    loop {
+        let next_chunk = response.chunk();
+        let chunk = if let Some(token) = cancellation_token {
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err("Summary generation was cancelled".to_string()),
+                c = next_chunk => c.map_err(|e| format!("读取大模型流式响应失败：{}", e))?,
+            }
+        } else {
+            next_chunk
+                .await
+                .map_err(|e| format!("读取大模型流式响应失败：{}", e))?
+        };
+
+        let Some(bytes) = chunk else {
+            break;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        buf.extend_from_slice(&bytes);
+
+        let mut consumed = 0usize;
+        while let Some(rel_pos) = buf[consumed..].iter().position(|b| *b == b'\n') {
+            let line_end = consumed + rel_pos;
+            let raw_line = &buf[consumed..line_end];
+            consumed = line_end + 1;
+
+            let line_lossy = String::from_utf8_lossy(raw_line);
+            let line = line_lossy.trim_end_matches('\r');
+            if line.is_empty() {
+                if !data_lines.is_empty() {
+                    let payload = data_lines.join("\n");
+                    data_lines.clear();
+                    process_sse_payload(
+                        &payload,
+                        is_anthropic,
+                        &mut content,
+                        &mut saw_text_block,
+                        &mut reasoning_stripped,
+                        progress,
+                    )?;
+                    saw_any_event = true;
+                }
+            } else if !line.starts_with(':') {
+                if let Some(rest) = line.strip_prefix("data:") {
+                    data_lines.push(rest.trim_start().to_string());
+                }
+            }
+        }
+        if consumed > 0 {
+            buf.drain(..consumed);
+        }
+    }
+
+    if !data_lines.is_empty() {
+        let payload = data_lines.join("\n");
+        process_sse_payload(
+            &payload,
+            is_anthropic,
+            &mut content,
+            &mut saw_text_block,
+            &mut reasoning_stripped,
+            progress,
+        )?;
+        saw_any_event = true;
+    }
+
+    info!(
+        "🐞 LLM Stream response received from {} ({} visible chars, reasoning_stripped={})",
+        provider_name(provider),
+        content.chars().count(),
+        reasoning_stripped
+    );
+
+    if !saw_any_event && content.is_empty() {
+        return Err("大模型流式响应为空".to_string());
+    }
+    if is_anthropic && !saw_text_block {
+        return Err("大模型响应中未包含文本内容".to_string());
+    }
+
+    Ok(LlmCompletion {
+        content: content.trim().to_string(),
+        reasoning_stripped,
+    })
 }
 
 fn llm_http_failure_log_message(
@@ -1127,6 +1504,218 @@ mod tests {
                 reasoning_stripped: false,
             }
         );
+    }
+
+    #[test]
+    fn models_url_matches_chat_or_messages_root() {
+        assert_eq!(
+            build_models_url("https://api.example.com/v1", "openai"),
+            "https://api.example.com/v1/models"
+        );
+        assert_eq!(
+            build_models_url("https://api.example.com/v1/chat/completions", "openai"),
+            "https://api.example.com/v1/models"
+        );
+        assert_eq!(
+            build_models_url("https://api.anthropic.com", "anthropic"),
+            "https://api.anthropic.com/v1/models"
+        );
+        assert_eq!(
+            build_models_url("https://proxy.example.com/v1/messages", "anthropic"),
+            "https://proxy.example.com/v1/models"
+        );
+    }
+
+    #[test]
+    fn stream_rejection_detection_matches_only_parameter_errors() {
+        assert!(stream_param_rejected(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error":{"message":"Parameter 'stream' is not supported"}}"#
+        ));
+        assert!(stream_param_rejected(
+            reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"detail":"Unknown field: stream"}"#
+        ));
+        assert!(!stream_param_rejected(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            "stream error"
+        ));
+        assert!(!stream_param_rejected(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error":{"message":"invalid model"}}"#
+        ));
+    }
+
+    #[tokio::test]
+    async fn anthropic_sse_stream_excludes_thinking_and_handles_split_utf8() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let sse_body = concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"private thought\"}}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"，世界\"}}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\\n第二段\"}}\n\n",
+            "data: [DONE]\n\n",
+        );
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            let body = request_json(&req);
+            assert_eq!(body["stream"], true);
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(headers.as_bytes()).await.unwrap();
+            let raw = sse_body.as_bytes();
+            // Split inside the first multi-byte UTF-8 character to verify line buffering
+            let split_at = sse_body.find('你').unwrap() + 1;
+            stream.write_all(&raw[..split_at]).await.unwrap();
+            stream.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            stream.write_all(&raw[split_at..]).await.unwrap();
+            stream.flush().await.unwrap();
+        });
+
+        let endpoint = format!("http://{address}");
+        let progress = SummaryProgressState::new("test");
+        let completion = generate_summary_with_progress(
+            &Client::new(),
+            &LLMProvider::CustomAnthropic,
+            "claude-test",
+            "sk-test",
+            "system",
+            "user",
+            None,
+            Some(&endpoint),
+            Some(512),
+            None,
+            None,
+            None,
+            None,
+            Some(&progress),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(completion.content, "你好，世界\n第二段");
+        assert!(completion.reasoning_stripped);
+        assert!(!completion.content.contains("private"));
+        let (_, generated_chars, _) = progress.snapshot();
+        assert_eq!(generated_chars, "你好，世界\n第二段".chars().count());
+    }
+
+    #[tokio::test]
+    async fn top_p_zero_rejection_retries_once_without_top_p() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            assert_eq!(request_json(&req)["top_p"].as_f64(), Some(0.0));
+            let reject = br#"{"error":{"message":"Invalid top_p value, the valid range of top_p is (0, 1.0]"}}"#;
+            let h1 = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reject.len()
+            );
+            stream.write_all(h1.as_bytes()).await.unwrap();
+            stream.write_all(reject).await.unwrap();
+            stream.flush().await.unwrap();
+            drop(stream);
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            assert!(request_json(&req).get("top_p").is_none());
+            assert_eq!(request_json(&req)["temperature"].as_f64(), Some(0.7_f32 as f64));
+            let ok = br#"{"content":[{"type":"text","text":"Retry OK"}]}"#;
+            let h2 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                ok.len()
+            );
+            stream.write_all(h2.as_bytes()).await.unwrap();
+            stream.write_all(ok).await.unwrap();
+            stream.flush().await.unwrap();
+        });
+
+        let endpoint = format!("http://{address}");
+        let completion = generate_summary(
+            &Client::new(),
+            &LLMProvider::CustomAnthropic,
+            "deepseek-flash",
+            "sk-test",
+            "system",
+            "user",
+            None,
+            Some(&endpoint),
+            Some(1024),
+            Some(0.7),
+            Some(0.0),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(completion.content, "Retry OK");
+    }
+
+    #[tokio::test]
+    async fn stream_param_rejection_falls_back_to_nonstream_json() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            assert_eq!(request_json(&req)["stream"], true);
+            let reject_body = br#"{"error":{"message":"Parameter stream is unsupported"}}"#;
+            let h1 = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reject_body.len()
+            );
+            stream.write_all(h1.as_bytes()).await.unwrap();
+            stream.write_all(reject_body).await.unwrap();
+            stream.flush().await.unwrap();
+            drop(stream);
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            assert!(request_json(&req).get("stream").is_none());
+            let ok_body = br#"{"content":[{"type":"text","text":"Fallback OK"}]}"#;
+            let h2 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                ok_body.len()
+            );
+            stream.write_all(h2.as_bytes()).await.unwrap();
+            stream.write_all(ok_body).await.unwrap();
+            stream.flush().await.unwrap();
+        });
+
+        let endpoint = format!("http://{address}");
+        let completion = generate_summary(
+            &Client::new(),
+            &LLMProvider::CustomAnthropic,
+            "claude-test",
+            "sk-test",
+            "system",
+            "user",
+            None,
+            Some(&endpoint),
+            Some(512),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(completion.content, "Fallback OK");
     }
 }
 

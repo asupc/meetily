@@ -5,7 +5,7 @@ import type { ModelConfig } from '../../src/services/configService';
 
 const originalTauriCore = { ...(await import('@tauri-apps/api/core')) };
 
-const invokeMock = mock(async (cmd: string, _args?: Record<string, unknown>) => {
+const invokeMock = mock(async (cmd: string, _args?: Record<string, unknown>): Promise<unknown> => {
   if (cmd === 'api_save_custom_openai_config') {
     return { status: 'success', message: '自定义模型配置已保存' };
   }
@@ -159,4 +159,88 @@ test('ModelSettingsModal 仅展示自定义服务（OpenAI / Anthropic 协议）
   expect(savedConfigs[0].model).toBe('claude-sonnet-4-5-20250929');
 
   await act(async () => renderer!.unmount());
+});
+
+test('ModelSettingsModal 支持拉取候选模型、点击设为默认并保存 models 列表', async () => {
+  const origImpl = invokeMock.getMockImplementation();
+  invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === 'api_list_custom_models') {
+      return ['model-a', 'model-b', 'model-c', 'model-d'];
+    }
+    return origImpl ? origImpl(cmd, args) : null;
+  });
+
+  try {
+    const savedConfigs: ModelConfig[] = [];
+    const baseConfig: ModelConfig = {
+      provider: 'custom-openai',
+      model: 'model-a',
+      whisperModel: 'large-v3',
+      customProtocol: 'openai',
+      customOpenAIEndpoint: 'https://relay.example.com/v1',
+      customOpenAIModel: 'model-a',
+      customOpenAIApiKey: 'sk-test',
+      availableModels: ['model-a', 'model-b'],
+    };
+
+    let renderer: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <ModelSettingsModal
+          modelConfig={baseConfig}
+          setModelConfig={() => {}}
+          onSave={(cfg) => {
+            savedConfigs.push(cfg);
+          }}
+          skipInitialFetch={true}
+        />
+      );
+    });
+
+    const fetchBtn = renderer!.root
+      .findAllByType('button')
+      .find((btn) => collectText(btn).includes('拉取供应商模型'));
+    expect(fetchBtn).toBeDefined();
+    await act(async () => {
+      await fetchBtn!.props.onClick();
+    });
+
+    const listCall = invokeMock.mock.calls.find(([cmd]) => cmd === 'api_list_custom_models');
+    expect(listCall?.[1]).toEqual({
+      protocol: 'openai',
+      endpoint: 'https://relay.example.com/v1',
+      apiKey: 'sk-test',
+    });
+    expect(collectText(renderer!.root)).toContain('model-d');
+
+    // Click chip to make model-c the default model
+    const modelCChipBtn = renderer!.root
+      .findAllByType('button')
+      .find((btn) => btn.props.title === '点击设为默认：model-c');
+    expect(modelCChipBtn).toBeDefined();
+    await act(async () => {
+      modelCChipBtn!.props.onClick();
+    });
+
+    const saveBtn = renderer!.root
+      .findAllByType('button')
+      .find((btn) => collectText(btn).includes('保存配置'));
+    await act(async () => {
+      await saveBtn!.props.onClick();
+    });
+
+    const saveCall = invokeMock.mock.calls.findLast(
+      ([cmd]) => cmd === 'api_save_custom_openai_config'
+    );
+    expect(saveCall?.[1]?.model).toBe('model-c');
+    expect(saveCall?.[1]?.models).toEqual(
+      expect.arrayContaining(['model-a', 'model-b', 'model-c', 'model-d'])
+    );
+    expect((saveCall?.[1]?.models as string[]).length).toBe(4);
+    expect(savedConfigs[0].model).toBe('model-c');
+
+    await act(async () => renderer!.unmount());
+  } finally {
+    if (origImpl) invokeMock.mockImplementation(origImpl);
+  }
 });

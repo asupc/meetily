@@ -475,6 +475,7 @@ pub async fn api_process_transcript<R: Runtime>(
     reference_context: Option<String>,
     template_id: Option<String>,
     summary_language: Option<String>,
+    speed_mode: Option<String>,
     _auth_token: Option<String>,
 ) -> Result<ProcessTranscriptResponse, String> {
     use uuid::Uuid;
@@ -545,6 +546,7 @@ pub async fn api_process_transcript<R: Runtime>(
             final_reference_context,
             final_template_id,
             summary_language,
+            speed_mode,
         )
         .await;
     });

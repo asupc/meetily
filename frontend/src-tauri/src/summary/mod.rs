@@ -27,6 +27,9 @@ pub struct CustomOpenAIConfig {
     pub api_key: Option<String>,
     /// Model identifier to use (e.g., "gpt-4o", "claude-sonnet-4-5-20250929", "deepseek-chat")
     pub model: String,
+    /// Candidate models available under this custom service (for quick selection at generation time).
+    #[serde(default)]
+    pub models: Vec<String>,
     /// Maximum tokens for completion (optional)
     #[serde(rename = "maxTokens")]
     pub max_tokens: Option<i32>,
@@ -35,6 +38,24 @@ pub struct CustomOpenAIConfig {
     /// Top-P sampling parameter (0.0-1.0, optional)
     #[serde(rename = "topP")]
     pub top_p: Option<f32>,
+}
+
+impl CustomOpenAIConfig {
+    /// Returns a de-duplicated model list that always includes the default `model`.
+    pub fn normalized_models(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let default_model = self.model.trim();
+        if !default_model.is_empty() {
+            out.push(default_model.to_string());
+        }
+        for m in &self.models {
+            let t = m.trim();
+            if !t.is_empty() && !out.iter().any(|existing| existing == t) {
+                out.push(t.to_string());
+            }
+        }
+        out
+    }
 }
 
 pub mod commands;

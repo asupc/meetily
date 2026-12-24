@@ -35,6 +35,8 @@ export interface ModelConfig {
   maxTokens?: number | null;
   temperature?: number | null;
   topP?: number | null;
+  /** Candidate model IDs saved for the current summary provider. */
+  availableModels?: string[];
 }
 
 export interface CustomOpenAIConfig {
@@ -42,6 +44,7 @@ export interface CustomOpenAIConfig {
   endpoint: string;
   apiKey: string | null;
   model: string;
+  models?: string[];
   maxTokens: number | null;
   temperature: number | null;
   topP: number | null;
@@ -129,9 +132,22 @@ export class ConfigService {
       endpoint: config.endpoint,
       apiKey: config.apiKey,
       model: config.model,
+      models: config.models ?? null,
       maxTokens: config.maxTokens,
       temperature: config.temperature,
       topP: config.topP,
+    });
+  }
+
+  async listCustomModels(
+    endpoint: string,
+    apiKey: string | null,
+    protocol: CustomServiceProtocol = 'openai'
+  ): Promise<string[]> {
+    return invoke<string[]>('api_list_custom_models', {
+      protocol,
+      endpoint,
+      apiKey,
     });
   }
 

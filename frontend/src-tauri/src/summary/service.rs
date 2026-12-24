@@ -1,12 +1,12 @@
 use crate::database::repositories::{
     meeting::MeetingsRepository, setting::SettingsRepository, summary::SummaryProcessesRepository,
 };
-use crate::summary::llm_client::LLMProvider;
+use crate::summary::llm_client::{LLMProvider, SummaryProgressState};
 use crate::summary::language_detection::detect_summary_language;
 use crate::summary::metadata::read_detected_summary_language_from_metadata;
 use crate::summary::processor::{
     clean_llm_markdown_detailed, extract_meeting_name_from_markdown, generate_meeting_summary,
-    language_name_from_code, require_visible_markdown,
+    language_name_from_code, require_visible_markdown, SummarySpeedMode,
 };
 use crate::summary::templates::{self, Template};
 use crate::ollama::metadata::ModelMetadataCache;
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 use log::{error, info, warn};
 
@@ -76,6 +76,21 @@ struct SummaryCacheSource {
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
+    #[serde(default = "default_cache_speed_mode")]
+    speed_mode: String,
+}
+
+fn default_cache_speed_mode() -> String {
+    "fast".to_string()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SummaryProgressEvent {
+    meeting_id: String,
+    stage_label: String,
+    generated_chars: usize,
+    thinking_chars: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,6 +142,7 @@ fn build_summary_cache_source(
         max_tokens,
         temperature,
         top_p,
+        speed_mode: default_cache_speed_mode(),
     }
 }
 
@@ -348,11 +364,13 @@ impl SummaryService {
         reference_context: String,
         template_id: String,
         summary_language: Option<String>,
+        speed_mode: Option<String>,
     ) {
         let start_time = Instant::now();
+        let speed_mode_enum = SummarySpeedMode::from_option(speed_mode.as_deref());
         info!(
-            "Starting background processing for meeting_id: {}",
-            meeting_id
+            "Starting background processing for meeting_id: {} (speed_mode={:?})",
+            meeting_id, speed_mode_enum
         );
 
         // Parse provider
@@ -519,7 +537,7 @@ impl SummaryService {
         };
         let template_fingerprint = template_cache_fingerprint(&template);
 
-        let cache_source = build_summary_cache_source(
+        let mut cache_source = build_summary_cache_source(
             &text,
             &custom_prompt,
             &reference_context,
@@ -540,6 +558,7 @@ impl SummaryService {
             custom_openai_temperature,
             custom_openai_top_p,
         );
+        cache_source.speed_mode = format!("{:?}", speed_mode_enum).to_ascii_lowercase();
 
         let cached_draft = match SummaryProcessesRepository::get_summary_data(&pool, &meeting_id).await {
             Err(e) => {
@@ -572,6 +591,30 @@ impl SummaryService {
             .connect_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
+
+        let progress = Arc::new(SummaryProgressState::new("正在准备生成摘要…"));
+        let progress_ticker = {
+            let app_handle = _app.clone();
+            let ticker_meeting_id = meeting_id.clone();
+            let state_ref = Arc::clone(&progress);
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(1));
+                loop {
+                    interval.tick().await;
+                    let (stage_label, generated_chars, thinking_chars) = state_ref.snapshot();
+                    let _ = app_handle.emit(
+                        "summary-progress",
+                        SummaryProgressEvent {
+                            meeting_id: ticker_meeting_id.clone(),
+                            stage_label,
+                            generated_chars,
+                            thinking_chars,
+                        },
+                    );
+                }
+            })
+        };
+
         let result = generate_meeting_summary(
             &client,
             &provider,
@@ -592,8 +635,11 @@ impl SummaryService {
             Some(&cancellation_token),
             summary_language.as_deref(),
             cached_draft.as_deref(),
+            speed_mode_enum,
+            Some(Arc::clone(&progress)),
         )
         .await;
+        progress_ticker.abort();
 
         let duration = start_time.elapsed().as_secs_f64();
 

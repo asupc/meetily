@@ -22,6 +22,13 @@ import {
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
 import { readMeetingNotes } from '@/lib/meeting-notes';
+import {
+  SummarySpeedMode,
+  readRememberedSummaryModel,
+  readSummarySpeedMode,
+  resolveEffectiveSummaryModel,
+  writeRememberedSummaryModel,
+} from '@/lib/summary-preferences';
 import type { SummaryTiming } from '@/lib/meeting-timing';
 
 async function resolveSummaryLanguage(
@@ -85,6 +92,8 @@ interface UseSummaryGenerationProps {
   onOpenModelSettings?: () => void;
   /** Re-reads reference files by path; used on regeneration so edits are picked up. */
   readReferences?: (paths: string[]) => Promise<string>;
+  /** Selected model for this meeting's summary generation (one-off override, not global default). */
+  selectedSummaryModel?: string | null;
 }
 
 export function useSummaryGeneration({
@@ -99,6 +108,7 @@ export function useSummaryGeneration({
   setAiSummary,
   onOpenModelSettings,
   readReferences,
+  selectedSummaryModel,
 }: UseSummaryGenerationProps) {
   const restored = initialSummary?.meeting_id === meeting.id ? initialSummary : null;
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
@@ -116,6 +126,9 @@ export function useSummaryGeneration({
       ? restored?.error || '摘要生成失败，请重试。'
       : null,
   );
+  const [summaryProgressLabel, setSummaryProgressLabel] = useState<string | null>(null);
+  const summaryStatusRef = useRef<SummaryStatus>(summaryStatus);
+  summaryStatusRef.current = summaryStatus;
   const mountedRef = useRef(true);
   const visibleMeetingIdRef = useRef(meeting.id);
   visibleMeetingIdRef.current = meeting.id;
@@ -278,6 +291,44 @@ export function useSummaryGeneration({
     };
   }, [meeting.id, stopSummaryPolling]);
 
+  // Listen for live stage / streamed output size updates emitted by the Rust summary service.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<
+          { meetingId: string; stageLabel: string; generatedChars: number; thinkingChars?: number }
+        >('summary-progress', (event) => {
+          if (!mountedRef.current) return;
+          if (event.payload.meetingId !== visibleMeetingIdRef.current) return;
+          const st = summaryStatusRef.current;
+          if (st !== 'processing' && st !== 'summarizing' && st !== 'regenerating') return;
+          const { stageLabel, generatedChars, thinkingChars } = event.payload;
+          let suffix = '（正在连接模型…）';
+          if (generatedChars > 0) {
+            suffix = `（正文已输出约 ${generatedChars.toLocaleString()} 字）`;
+          } else if (thinkingChars && thinkingChars > 0) {
+            suffix = `（模型思考中，已推理约 ${thinkingChars.toLocaleString()} 字符）`;
+          } else {
+            suffix = '（模型思考中，请稍候…）';
+          }
+          setSummaryProgressLabel(`${stageLabel} ${suffix}`);
+        })
+      )
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // Ignore in non-Tauri environments (e.g. unit tests)
+      });
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, [meeting.id]);
+
   useEffect(() => {
     if (!initialSummary || initialSummary.meeting_id !== meeting.id) {
       setSummaryTiming(null);
@@ -308,17 +359,22 @@ export function useSummaryGeneration({
     customPrompt = '',
     referenceContext = '',
     isRegeneration = false,
+    modelOverride,
+    speedMode,
   }: {
     transcriptText: string;
     transcriptTexts?: string[];
     customPrompt?: string;
     referenceContext?: string;
     isRegeneration?: boolean;
+    modelOverride?: string;
+    speedMode?: SummarySpeedMode;
   }) => {
     const generationId = ++generationIdRef.current;
     activeProcessIdRef.current = null;
     setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
     setSummaryError(null);
+    setSummaryProgressLabel('正在准备生成摘要…（模型思考中，请稍候…）');
 
     try {
       if (!transcriptText.trim()) {
@@ -326,8 +382,16 @@ export function useSummaryGeneration({
         return;
       }
 
+      const effectiveModel = resolveEffectiveSummaryModel(
+        modelOverride,
+        selectedSummaryModel || readRememberedSummaryModel(meeting.id),
+        modelConfig.model
+      );
+      const effectiveSpeedMode = speedMode ?? readSummarySpeedMode();
+      writeRememberedSummaryModel(meeting.id, effectiveModel);
+
       toast.info(`${isRegeneration ? '正在重新生成摘要…' : '正在生成摘要…'}`, {
-        description: `使用 ${formatSummaryProviderLabel(modelConfig.provider)} / ${modelConfig.model}`,
+        description: `使用 ${formatSummaryProviderLabel(modelConfig.provider)} / ${effectiveModel}`,
         duration: 3000,
       });
 
@@ -342,7 +406,7 @@ export function useSummaryGeneration({
       const result = await invokeTauri<ProcessTranscriptResponse>('api_process_transcript', {
         text: transcriptText,
         model: modelConfig.provider,
-        modelName: modelConfig.model,
+        modelName: effectiveModel,
         meetingId: meeting.id,
         chunkSize: 40000,
         overlap: 1000,
@@ -350,6 +414,7 @@ export function useSummaryGeneration({
         referenceContext,
         templateId: selectedTemplate,
         summaryLanguage,
+        speedMode: effectiveSpeedMode,
       });
       const processId = result.process_id;
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
@@ -370,6 +435,7 @@ export function useSummaryGeneration({
     modelConfig,
     onMeetingUpdated,
     selectedTemplate,
+    selectedSummaryModel,
     setAiSummary,
     startSummaryPolling,
     updateMeetingTitle,
@@ -455,12 +521,19 @@ export function useSummaryGeneration({
   const handleGenerateSummary = useCallback(async (
     contextPrompt: string = '',
     referenceContext: string = '',
-    referencePaths: string[] = []
+    referencePaths: string[] = [],
+    modelOverride?: string,
+    speedMode?: SummarySpeedMode
   ) => {
     if (isModelConfigLoading) {
       toast.info('正在加载模型配置，请稍候…');
       return;
     }
+    const effectiveModelForCheck = resolveEffectiveSummaryModel(
+      modelOverride,
+      selectedSummaryModel,
+      modelConfig.model
+    );
     const allTranscripts = await fetchAllTranscripts(meeting.id);
     if (!allTranscripts.length) {
       showPreflightError('没有可用于生成摘要的转录内容');
@@ -469,7 +542,7 @@ export function useSummaryGeneration({
 
     try {
       if (isCustomSummaryProvider(modelConfig.provider)) {
-        if (!modelConfig.model?.trim()) {
+        if (!effectiveModelForCheck.trim()) {
           showPreflightError('尚未配置自定义摘要服务的端点与模型，请先完成模型配置。');
           onOpenModelSettings?.();
           return;
@@ -514,6 +587,8 @@ export function useSummaryGeneration({
       ...buildSummaryTranscriptPayload(allTranscripts, speakerNames),
       customPrompt: contextPrompt,
       referenceContext,
+      modelOverride: effectiveModelForCheck,
+      speedMode,
     });
   }, [
     buildSummaryTranscriptPayload,
@@ -523,6 +598,7 @@ export function useSummaryGeneration({
     modelConfig,
     onOpenModelSettings,
     processSummary,
+    selectedSummaryModel,
     showPreflightError,
   ]);
 
@@ -613,6 +689,7 @@ export function useSummaryGeneration({
     summaryStatus,
     summaryError,
     summaryTiming,
+    summaryProgressLabel,
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,
