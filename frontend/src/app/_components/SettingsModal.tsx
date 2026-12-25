@@ -6,6 +6,7 @@ import { cachedDeviceLabel } from "@/lib/audioDevices";
 import { LanguageSelection } from "@/components/LanguageSelection";
 import { TranscriptSettings } from "@/components/TranscriptSettings";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ResizableModalCard } from "@/components/ui/resizable-dialog";
 import { toast } from "sonner";
 import { useConfig } from "@/contexts/ConfigContext";
 import { useRecordingState } from "@/contexts/RecordingStateContext";
@@ -80,9 +81,14 @@ export function SettingsModals({
     {/* Legacy Settings Modal */}
     {modals.modelSettings && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-        <div className="bg-background rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+        <ResizableModalCard
+          storageKey="settings-preferences"
+          minWidth={480}
+          minHeight={360}
+          className="bg-background rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col"
+        >
           {/* Header */}
-          <div className="flex justify-between items-center p-6 border-b">
+          <div className="flex shrink-0 justify-between items-center p-6 border-b">
             <h3 className="text-xl font-semibold text-foreground">偏好设置</h3>
             <button
               onClick={() => onClose("modelSettings")
@@ -96,7 +102,7 @@ export function SettingsModals({
           </div>
 
           {/* Content - Scrollable */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-8">
+          <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-8">
             {/* General Preferences Section */}
             <PreferenceSettings />
 
@@ -113,7 +119,7 @@ export function SettingsModals({
           </div>
 
           {/* Footer */}
-          <div className="border-t p-6 flex justify-end">
+          <div className="border-t p-6 flex shrink-0 justify-end">
             <button
               onClick={() => onClose('modelSettings')}
               className="px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary"
@@ -121,15 +127,20 @@ export function SettingsModals({
               完成
             </button>
           </div>
-        </div>
+        </ResizableModalCard>
       </div>
     )}
 
     {/* Device Settings Modal */}
     {modals.deviceSettings && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-background rounded-lg p-6 max-w-md w-full mx-4 shadow-xl">
-          <div className="flex justify-between items-center mb-4">
+        <ResizableModalCard
+          storageKey="settings-device"
+          minWidth={340}
+          minHeight={260}
+          className="flex flex-col overflow-hidden bg-background rounded-lg p-6 max-w-md w-full mx-4 shadow-xl max-h-[85vh]"
+        >
+          <div className="flex shrink-0 justify-between items-center mb-4">
             <h3 className="text-lg font-semibold text-foreground">音频设备设置</h3>
             <button
               onClick={() => onClose('deviceSettings')}
@@ -141,13 +152,15 @@ export function SettingsModals({
             </button>
           </div>
 
-          <DeviceSelection
-            selectedDevices={selectedDevices}
-            onDeviceChange={setSelectedDevices}
-            disabled={isRecording}
-          />
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <DeviceSelection
+              selectedDevices={selectedDevices}
+              onDeviceChange={setSelectedDevices}
+              disabled={isRecording}
+            />
+          </div>
 
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 flex shrink-0 justify-end">
             <button
               onClick={() => {
                 const micDevice = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : '默认';
@@ -162,15 +175,20 @@ export function SettingsModals({
               完成
             </button>
           </div>
-        </div>
+        </ResizableModalCard>
       </div>
     )}
 
     {/* Language Settings Modal */}
     {modals.languageSettings && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-background rounded-lg p-6 max-w-md w-full mx-4 shadow-xl">
-          <div className="flex justify-between items-center mb-4">
+        <ResizableModalCard
+          storageKey="settings-language"
+          minWidth={340}
+          minHeight={260}
+          className="flex flex-col overflow-hidden bg-background rounded-lg p-6 max-w-md w-full mx-4 shadow-xl max-h-[85vh]"
+        >
+          <div className="flex shrink-0 justify-between items-center mb-4">
             <h3 className="text-lg font-semibold text-foreground">语言设置</h3>
             <button
               onClick={() => onClose('languageSettings')}
@@ -182,14 +200,16 @@ export function SettingsModals({
             </button>
           </div>
 
-          <LanguageSelection
-            selectedLanguage={selectedLanguage}
-            onLanguageChange={setSelectedLanguage}
-            disabled={isRecording}
-            provider={transcriptModelConfig.provider}
-          />
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <LanguageSelection
+              selectedLanguage={selectedLanguage}
+              onLanguageChange={setSelectedLanguage}
+              disabled={isRecording}
+              provider={transcriptModelConfig.provider}
+            />
+          </div>
 
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 flex shrink-0 justify-end">
             <button
               onClick={() => onClose('languageSettings')}
               className="px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary"
@@ -197,16 +217,21 @@ export function SettingsModals({
               完成
             </button>
           </div>
-        </div>
+        </ResizableModalCard>
       </div>
     )}
 
     {/* Model Selection Modal */}
     {modals.modelSelector && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-background rounded-lg max-w-4xl w-full mx-4 shadow-xl max-h-[90vh] flex flex-col">
+        <ResizableModalCard
+          storageKey="settings-model-selector"
+          minWidth={520}
+          minHeight={400}
+          className="bg-background rounded-lg max-w-4xl w-full mx-4 shadow-xl max-h-[90vh] flex flex-col overflow-hidden"
+        >
           {/* Fixed Header */}
-          <div className="flex justify-between items-center p-6 pb-4 border-b border-border">
+          <div className="flex shrink-0 justify-between items-center p-6 pb-4 border-b border-border">
             <h3 className="text-lg font-semibold text-foreground">
               {messages.modelSelector ? '需要设置语音识别' : '转录模型设置'}
             </h3>
@@ -221,7 +246,7 @@ export function SettingsModals({
           </div>
 
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-6 pt-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-6 pt-4">
             <TranscriptSettings
               transcriptModelConfig={transcriptModelConfig}
               setTranscriptModelConfig={setTranscriptModelConfig}
@@ -230,7 +255,7 @@ export function SettingsModals({
           </div>
 
           {/* Fixed Footer */}
-          <div className="p-6 pt-4 border-t border-border flex items-center justify-between">
+          <div className="p-6 pt-4 border-t border-border flex shrink-0 items-center justify-between">
             {/* Confidence Indicator Toggle */}
             <div className="flex items-center gap-3">
               <label className="relative inline-flex items-center cursor-pointer">
@@ -255,7 +280,7 @@ export function SettingsModals({
               {messages.modelSelector ? '取消' : '完成'}
             </button>
           </div>
-        </div>
+        </ResizableModalCard>
       </div>
     )}
 

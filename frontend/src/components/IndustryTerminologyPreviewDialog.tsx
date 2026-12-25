@@ -141,8 +141,13 @@ export function IndustryTerminologyPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[780px] p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-5 pt-5 pb-3 border-b border-border space-y-1">
+      <DialogContent
+        className="sm:max-w-[780px] h-[600px] max-h-[88vh] flex flex-col p-0 gap-0 overflow-hidden"
+        resizeStorageKey="industry-terminology-preview"
+        minResizeWidth={480}
+        minResizeHeight={360}
+      >
+        <DialogHeader className="shrink-0 px-5 pt-5 pb-3 border-b border-border space-y-1">
           <DialogTitle className="flex items-center gap-2 text-base">
             <BookOpen className="h-4 w-4 text-signal-ink" />
             <span>行业术语词库预览</span>
@@ -153,7 +158,7 @@ export function IndustryTerminologyPreviewDialog({
         </DialogHeader>
 
         {/* Search bar */}
-        <div className="px-5 py-3 border-b border-border bg-muted/25 flex flex-wrap items-center gap-2.5">
+        <div className="shrink-0 px-5 py-3 border-b border-border bg-muted/25 flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
@@ -181,7 +186,7 @@ export function IndustryTerminologyPreviewDialog({
         </div>
 
         {/* Main split body */}
-        <div className="flex flex-col sm:flex-row h-[430px] max-h-[60vh]">
+        <div className="flex flex-col sm:flex-row flex-1 min-h-0">
           {/* Left industry selector */}
           <div className="sm:w-56 shrink-0 border-b sm:border-b-0 sm:border-r border-border bg-muted/15 overflow-x-auto sm:overflow-y-auto p-2 flex sm:flex-col gap-1">
             {INDUSTRY_PRESETS.map((preset) => {
@@ -228,7 +233,7 @@ export function IndustryTerminologyPreviewDialog({
 
           {/* Right terminology detail panel */}
           {activePreset && (
-            <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
               <div className="px-4 py-3 border-b border-border flex flex-wrap items-start justify-between gap-2 bg-background">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -356,7 +361,7 @@ export function IndustryTerminologyPreviewDialog({
           )}
         </div>
 
-        <DialogFooter className="px-5 py-3 border-t border-border bg-muted/20 flex-row items-center justify-between sm:justify-between gap-2">
+        <DialogFooter className="shrink-0 px-5 py-3 border-t border-border bg-muted/20 flex-row items-center justify-between sm:justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             已选用 {selectedIndustries.length} 个行业预设
           </span>

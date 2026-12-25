@@ -420,8 +420,13 @@ export function SummaryTemplateManagerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[940px] p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-5 pt-5 pb-3 border-b border-border space-y-1">
+      <DialogContent
+        className="sm:max-w-[940px] h-[640px] max-h-[88vh] flex flex-col p-0 gap-0 overflow-hidden"
+        resizeStorageKey="summary-template-manager"
+        minResizeWidth={680}
+        minResizeHeight={420}
+      >
+        <DialogHeader className="shrink-0 px-5 pt-5 pb-3 border-b border-border space-y-1">
           <DialogTitle className="flex items-center gap-2 text-base">
             <FileText className="h-4 w-4 text-signal-ink" />
             <span>摘要模板预览与管理</span>
@@ -431,7 +436,7 @@ export function SummaryTemplateManagerDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col md:flex-row h-[540px] max-h-[72vh]">
+        <div className="flex flex-col md:flex-row flex-1 min-h-0">
           {/* Left Template List Sidebar */}
           <div className="md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-border bg-muted/15 flex flex-col overflow-hidden">
             <div className="p-2.5 border-b border-border/70">
@@ -1195,7 +1200,7 @@ export function SummaryTemplateManagerDialog({
           </div>
         </div>
 
-        <DialogFooter className="px-5 py-2.5 border-t border-border bg-muted/15 flex-row items-center justify-between sm:justify-between gap-2">
+        <DialogFooter className="shrink-0 px-5 py-2.5 border-t border-border bg-muted/15 flex-row items-center justify-between sm:justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             共 {templates.length} 个可用摘要模板（修改会保存在本机应用数据目录）
           </span>

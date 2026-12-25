@@ -117,7 +117,11 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
   return (
     <Dialog open={isOpen} onOpenChange={() => {}}>
-      <DialogContent className="sm:max-w-[600px]" onPointerDownOutside={(e) => e.preventDefault()}>
+      <DialogContent
+        className="sm:max-w-[600px] max-h-[85vh] overflow-y-auto"
+        resizeStorageKey="legacy-db-import"
+        onPointerDownOutside={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle className="text-2xl">欢迎使用 Meetily！</DialogTitle>
           <DialogDescription className="text-base pt-2">

@@ -34,7 +34,6 @@ import type { SummaryTemplateInfo } from '@/lib/summary-templates';
 
 interface SummaryGeneratorButtonGroupProps {
  languageSlot?: ReactNode;
- modelSlot?: ReactNode;
  modelConfig: ModelConfig;
  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
  onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
@@ -67,8 +66,7 @@ export function SummaryGeneratorButtonGroup({
  hasSummary = false,
  isModelConfigLoading = false,
  onOpenModelSettings,
- languageSlot,
- modelSlot
+ languageSlot
 }: SummaryGeneratorButtonGroupProps) {
  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
  const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
@@ -152,8 +150,6 @@ export function SummaryGeneratorButtonGroup({
  </Button>
  )}
 
- {modelSlot}
-
  {languageSlot}
 
  {/* Settings button */}
@@ -170,6 +166,8 @@ export function SummaryGeneratorButtonGroup({
  </DialogTrigger>
  <DialogContent
  aria-describedby={undefined}
+ className="max-h-[85vh] overflow-y-auto"
+ resizeStorageKey="summary-model-settings"
  >
  <VisuallyHidden>
  <DialogTitle>模型设置</DialogTitle>

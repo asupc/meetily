@@ -39,7 +39,7 @@ import {
 import { VisuallyHidden } from "@/components/ui/visually-hidden"
 
 import { MessageToast } from '../MessageToast';
-import Logo from '../Logo';
+import Logo, { LogoMark } from '../Logo';
 import { ComplianceNotification } from '../ComplianceNotification';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
@@ -648,7 +648,7 @@ const Sidebar: React.FC = () => {
       <TooltipProvider>
         <div className="flex flex-col items-center h-full py-3 justify-between">
           <div className="flex flex-col items-center gap-2">
-            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-[4px] bg-[#16181b]">
+            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-[6px] bg-[#141618] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.25)]">
               <Logo isCollapsed={isCollapsed} doodlePath={doodlePath} doodleDate={doodleDate} />
             </div>
 
@@ -1004,13 +1004,7 @@ const Sidebar: React.FC = () => {
  <div className="px-3 pt-3 pb-2.5 shrink-0">
  <div className="rounded-[4px] bg-[#16181b] text-[#f5f4f0] px-2.5 py-2.5 flex items-center justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.25)]">
  <div className="flex items-center gap-2.5 min-w-0">
- <div className="w-7 h-7 rounded-[3px] bg-primary flex items-center justify-center gap-[2px] px-[5px] shrink-0 shadow-[inset_0_-2px_0_rgba(0,0,0,0.2)]">
- <span className="w-[2px] h-2 bg-[#16181b]" />
- <span className="w-[2px] h-3.5 bg-[#16181b]" />
- <span className="w-[2px] h-4 bg-[#16181b]" />
- <span className="w-[2px] h-2.5 bg-[#16181b]" />
- <span className="w-[2px] h-1.5 bg-[#16181b]" />
- </div>
+ <LogoMark className="w-7 h-7 shrink-0" />
  <div className="min-w-0">
  <div className="font-display text-[13px] font-bold tracking-[0.14em] leading-none">MEETILY</div>
  <div className="font-mono text-[9px] tracking-[0.12em] text-[#9da0a8] mt-1">本地优先 · LOCAL</div>
@@ -1214,11 +1208,14 @@ const Sidebar: React.FC = () => {
       <Dialog open={editModalState.isOpen} onOpenChange={(open) => {
         if (!open) handleEditCancel();
       }}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent
+          className="flex sm:max-w-[425px] max-h-[85vh] flex-col overflow-hidden"
+          resizeStorageKey="sidebar-rename-meeting"
+        >
           <VisuallyHidden>
             <DialogTitle>编辑会议标题</DialogTitle>
           </VisuallyHidden>
-          <div className="py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto py-4">
             <div className="hw-label mb-2">Label · 标签重命名</div>
             <h3 className="font-display text-lg font-semibold mb-4">编辑会议标题</h3>
             <div className="space-y-4">
@@ -1244,7 +1241,7 @@ const Sidebar: React.FC = () => {
               </div>
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0">
             <Button variant="outline" onClick={handleEditCancel}>
               取消
             </Button>
@@ -1270,11 +1267,14 @@ const Sidebar: React.FC = () => {
           if (!open) setGroupDialog({ isOpen: false, groupId: null, name: '' });
         }}
       >
-        <DialogContent className="sm:max-w-[380px]">
+        <DialogContent
+          className="flex sm:max-w-[380px] max-h-[85vh] flex-col overflow-hidden"
+          resizeStorageKey="sidebar-meeting-group"
+        >
           <VisuallyHidden>
             <DialogTitle>{groupDialog.groupId ? '重命名分组' : '新建手动分组'}</DialogTitle>
           </VisuallyHidden>
-          <div className="py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto py-4">
             <div className="hw-label mb-2">Group · 分组</div>
             <h3 className="font-display text-lg font-semibold mb-4">
               {groupDialog.groupId ? '重命名手动分组' : '新建手动分组'}
@@ -1297,7 +1297,7 @@ const Sidebar: React.FC = () => {
               移入手动分组的笔记不再参与按月/周/日自动分组。
             </p>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0">
             <Button
               variant="outline"
               onClick={() => setGroupDialog({ isOpen: false, groupId: null, name: '' })}
@@ -1311,11 +1311,14 @@ const Sidebar: React.FC = () => {
 
       {/* Auto Grouping Rule Dialog */}
       <Dialog open={autoRuleDialogOpen} onOpenChange={setAutoRuleDialogOpen}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent
+          className="flex sm:max-w-[420px] max-h-[85vh] flex-col overflow-hidden"
+          resizeStorageKey="sidebar-auto-group"
+        >
           <VisuallyHidden>
             <DialogTitle>自动分组规则</DialogTitle>
           </VisuallyHidden>
-          <div className="py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto py-4">
             <div className="hw-label mb-2">Auto Group · 自动归类</div>
             <h3 className="font-display text-lg font-semibold mb-4">自动分组规则</h3>
             <div className="space-y-2">
@@ -1355,7 +1358,7 @@ const Sidebar: React.FC = () => {
               未手动归组的笔记按所选周期自动归类；拖入（或通过笔记菜单移入）手动分组的笔记不再自动分组。
             </p>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0">
             <Button variant="outline" onClick={() => setAutoRuleDialogOpen(false)}>
               取消
             </Button>

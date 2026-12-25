@@ -656,6 +656,9 @@ export function RetranscribeDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="sm:max-w-[560px] max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden"
+        resizeStorageKey="retranscribe"
+        minResizeWidth={380}
+        minResizeHeight={320}
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
@@ -700,7 +703,7 @@ export function RetranscribeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 space-y-3.5 overflow-y-auto px-5 py-4">
+        <div className="flex-1 min-h-0 space-y-3.5 overflow-y-auto custom-scrollbar px-5 py-4">
           {!isProcessing && !error && busyOtherJob && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 space-y-2.5">
               <div className="flex items-start gap-2 text-amber-800 dark:text-amber-300">

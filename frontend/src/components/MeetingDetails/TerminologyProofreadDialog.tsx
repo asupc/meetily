@@ -216,6 +216,7 @@ export function TerminologyProofreadDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="sm:max-w-[560px] max-h-[85vh] overflow-y-auto"
+        resizeStorageKey="terminology-proofread"
         onEscapeKeyDown={(e) => {
           if (isProcessing) e.preventDefault();
         }}

@@ -1,18 +1,11 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { FileText, Sparkles, Cpu } from 'lucide-react';
+import { FileText, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { AudioPlayer, type AudioPlayerHandle } from '@/components/AudioPlayer';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
@@ -39,7 +32,6 @@ import {
 } from '@/lib/meeting-notes';
 import {
   SummarySpeedMode,
-  mergeModelOptions,
   readRememberedSummaryModel,
   writeRememberedSummaryModel,
 } from '@/lib/summary-preferences';
@@ -339,34 +331,6 @@ export default function PageContent({
     audioPlayerRef.current?.seekAndPlay(segment.timestamp);
   }, []);
 
-  const isSummaryBusy =
-    summaryGeneration.summaryStatus === 'processing'
-    || summaryGeneration.summaryStatus === 'summarizing'
-    || summaryGeneration.summaryStatus === 'regenerating';
-
-  const modelSlot = summaryModelOptions.length > 0 ? (
-    <Select
-      value={selectedSummaryModel || undefined}
-      onValueChange={handleSelectSummaryModel}
-      disabled={isSummaryBusy}
-    >
-      <SelectTrigger
-        className="h-8 w-[132px] @[34rem]:w-[168px] text-xs bg-background border-border gap-1.5 px-2.5"
-        title={`本次摘要使用的模型：${selectedSummaryModel}`}
-      >
-        <Cpu className="h-3.5 w-3.5 text-primary shrink-0" />
-        <SelectValue placeholder="选择模型" />
-      </SelectTrigger>
-      <SelectContent align="end">
-        {mergeModelOptions(summaryModelOptions, selectedSummaryModel).map((m) => (
-          <SelectItem key={m} value={m} className="text-xs">
-            {m}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  ) : undefined;
-
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -460,7 +424,6 @@ export default function PageContent({
               summaryTiming={summaryGeneration.summaryTiming}
               summaryProgressLabel={summaryGeneration.summaryProgressLabel}
               summaryStartedAt={summaryGeneration.summaryStartedAt}
-              modelSlot={modelSlot}
               transcripts={meetingData.transcripts}
               modelConfig={modelConfig}
               setModelConfig={setModelConfig}

@@ -87,8 +87,11 @@ export function SpeakerManagerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      <DialogContent
+        className="flex max-w-lg max-h-[85vh] flex-col overflow-hidden"
+        resizeStorageKey="speaker-manager"
+      >
+        <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <Users className="w-4 h-4" />
             说话人
@@ -105,7 +108,7 @@ export function SpeakerManagerDialog({
             尚未识别出说话人。录音保存后会自动识别；也可稍后重试。
           </p>
         ) : (
-          <div className="space-y-3 max-h-[50vh] overflow-y-auto custom-scrollbar pr-1">
+          <div className="flex-1 min-h-0 space-y-3 overflow-y-auto custom-scrollbar pr-1">
             {speakers.map((speaker) => (
               <div key={speaker.speaker_id} className="flex items-end gap-2">
                 <div className="flex-1 space-y-1">
@@ -138,7 +141,7 @@ export function SpeakerManagerDialog({
           </div>
         )}
 
-        <div className="flex justify-end pt-2">
+        <div className="mt-auto flex shrink-0 justify-end pt-2">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             完成
           </Button>

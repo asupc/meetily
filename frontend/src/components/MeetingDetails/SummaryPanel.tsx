@@ -6,7 +6,7 @@ import { EmptyStateSummary } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
 import { SummaryUpdaterButtonGroup } from './SummaryUpdaterButtonGroup';
-import { useEffect, useRef, useState, RefObject, ReactNode } from 'react';
+import { useEffect, useRef, useState, RefObject } from 'react';
 import { toast } from 'sonner';
 import { Languages, ChevronDown, Clock } from 'lucide-react';
 import { formatDurationSeconds, formatLocalDateTime, resolveSummaryDurationSeconds, type SummaryTiming } from '@/lib/meeting-timing';
@@ -40,7 +40,6 @@ interface SummaryPanelProps {
   summaryTiming?: SummaryTiming | null;
   summaryProgressLabel?: string | null;
   summaryStartedAt?: number | null;
-  modelSlot?: ReactNode;
   transcripts: Transcript[];
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
@@ -75,7 +74,6 @@ export function SummaryPanel({
   summaryTiming,
   summaryProgressLabel,
   summaryStartedAt,
-  modelSlot,
   transcripts,
   modelConfig,
   setModelConfig,
@@ -290,7 +288,6 @@ export function SummaryPanel({
               hasSummary={hasSummary}
               isModelConfigLoading={isModelConfigLoading}
               onOpenModelSettings={onOpenModelSettings}
-              modelSlot={modelSlot}
               languageSlot={transcripts.length > 0 || hasSummary ? languageSlot : undefined}
             />
           </div>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 240" fill="none">
+  <g transform="translate(28, 28) scale(0.359375)">
+    <rect width="512" height="512" rx="112" fill="#141618"/>
+    <rect x="2" y="2" width="508" height="508" rx="110" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="4"/>
+    <rect x="113" y="134" width="38" height="244" rx="19" fill="#F5F4F0"/>
+    <rect x="175" y="168" width="38" height="130" rx="19" fill="#F5F4F0"/>
+    <rect x="237" y="214" width="38" height="128" rx="19" fill="#FF551A"/>
+    <rect x="299" y="168" width="38" height="130" rx="19" fill="#F5F4F0"/>
+    <rect x="361" y="134" width="38" height="244" rx="19" fill="#F5F4F0"/>
+  </g>
+  <text x="252" y="156" fill="#141618" font-family="'Space Grotesk', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="104" font-weight="700" letter-spacing="14">MEETILY</text>
+</svg>

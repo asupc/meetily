@@ -125,15 +125,20 @@ export function TranscriptRecovery({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl h-[80vh] flex flex-col p-0">
-        <DialogHeader className="px-6 pt-6">
+      <DialogContent
+        className="max-w-4xl h-[80vh] flex flex-col p-0"
+        resizeStorageKey="transcript-recovery"
+        minResizeWidth={560}
+        minResizeHeight={360}
+      >
+        <DialogHeader className="shrink-0 px-6 pt-6">
           <DialogTitle className="text-2xl">恢复中断的会议</DialogTitle>
           <DialogDescription>
             检测到 {recoverableMeetings.length} 个意外中断的会议，请选择一个会议进行预览与恢复。
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 flex gap-4 px-6 pb-6 overflow-hidden">
+        <div className="flex-1 min-h-0 flex gap-4 px-6 pb-6 overflow-hidden">
           {/* Meeting List */}
           <div className="w-1/3 flex flex-col">
             <h3 className="text-sm font-medium mb-2">中断的会议</h3>
@@ -284,7 +289,7 @@ export function TranscriptRecovery({
           </div>
         </div>
 
-        <DialogFooter className="px-6 pb-6">
+        <DialogFooter className="shrink-0 px-6 pb-6">
           <Button
             variant="outline"
             onClick={onClose}

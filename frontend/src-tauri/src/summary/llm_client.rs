@@ -9,6 +9,12 @@ use tokio_util::sync::CancellationToken;
 use log::{info, warn};
 
 const REQUEST_TIMEOUT_DURATION: Duration = Duration::from_secs(480);
+// SSE headers arrive immediately, so post_chat_request's timeout does not cover body streaming.
+// Abort a stream when no bytes (including SSE ping events) arrive for this long.
+const STREAM_IDLE_TIMEOUT_DURATION: Duration = Duration::from_secs(120);
+// When a provider rejects our reasoning-effort hint, fall back with a generous token budget
+// so unthrottled thinking cannot consume the smaller proofread budget and yield empty text.
+const EFFORT_FALLBACK_MAX_TOKENS: u32 = 32_768;
 
 async fn await_or_cancel<T>(
     operation: impl Future<Output = T>,
@@ -416,6 +422,85 @@ pub(crate) async fn generate_summary_with_progress(
     cancellation_token: Option<&CancellationToken>,
     progress: Option<&SummaryProgressState>,
 ) -> Result<LlmCompletion, String> {
+    generate_summary_inner(
+        client,
+        provider,
+        model_name,
+        api_key,
+        system_prompt,
+        user_prompt,
+        ollama_endpoint,
+        custom_openai_endpoint,
+        max_tokens,
+        temperature,
+        top_p,
+        app_data_dir,
+        cancellation_token,
+        progress,
+        None,
+    )
+    .await
+}
+
+/// Like `generate_summary_with_progress`, but requests a bounded reasoning effort level
+/// (e.g. `"low"`) for short structured tasks such as terminology proofreading.
+/// Providers that reject the effort parameter automatically fall back to their default.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn generate_summary_with_effort(
+    client: &Client,
+    provider: &LLMProvider,
+    model_name: &str,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    ollama_endpoint: Option<&str>,
+    custom_openai_endpoint: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    app_data_dir: Option<&PathBuf>,
+    cancellation_token: Option<&CancellationToken>,
+    progress: Option<&SummaryProgressState>,
+    reasoning_effort: &'static str,
+) -> Result<LlmCompletion, String> {
+    generate_summary_inner(
+        client,
+        provider,
+        model_name,
+        api_key,
+        system_prompt,
+        user_prompt,
+        ollama_endpoint,
+        custom_openai_endpoint,
+        max_tokens,
+        temperature,
+        top_p,
+        app_data_dir,
+        cancellation_token,
+        progress,
+        Some(reasoning_effort),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn generate_summary_inner(
+    client: &Client,
+    provider: &LLMProvider,
+    model_name: &str,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    ollama_endpoint: Option<&str>,
+    custom_openai_endpoint: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    app_data_dir: Option<&PathBuf>,
+    cancellation_token: Option<&CancellationToken>,
+    progress: Option<&SummaryProgressState>,
+    reasoning_effort: Option<&'static str>,
+) -> Result<LlmCompletion, String> {
     // Check if cancelled before starting
     if let Some(token) = cancellation_token {
         if token.is_cancelled() {
@@ -535,7 +620,7 @@ pub(crate) async fn generate_summary_with_progress(
     );
 
     // Build request body based on protocol
-    let request_body = if !provider.is_anthropic_protocol() {
+    let mut request_body = if !provider.is_anthropic_protocol() {
         build_openai_compat_chat_body(
             provider,
             model_name,
@@ -566,6 +651,28 @@ pub(crate) async fn generate_summary_with_progress(
         })
     };
 
+    let effort_field: Option<&'static str> = match reasoning_effort {
+        Some(effort) => {
+            let field = if provider.is_anthropic_protocol() {
+                Some("output_config")
+            } else if *provider == LLMProvider::CustomOpenAI {
+                Some("reasoning_effort")
+            } else {
+                None
+            };
+            if let (Some(field), Some(obj)) = (field, request_body.as_object_mut()) {
+                let value = if field == "output_config" {
+                    serde_json::json!({ "effort": effort })
+                } else {
+                    serde_json::json!(effort)
+                };
+                obj.insert(field.to_string(), value);
+            }
+            field
+        }
+        None => None,
+    };
+
     info!("🐞 LLM Request to {}: model={}", provider_name(provider), model_name);
 
     // Prefer streaming SSE so long generations stream tokens immediately, avoid gateway idle
@@ -580,6 +687,7 @@ pub(crate) async fn generate_summary_with_progress(
     let mut ollama_effort_retried = false;
     let mut nonstream_fallback_done = false;
     let mut sampling_param_retried = false;
+    let mut effort_param_retried = false;
 
     let response = loop {
         let resp = post_chat_request(
@@ -624,6 +732,23 @@ pub(crate) async fn generate_summary_with_progress(
                     obj.remove(field);
                 }
                 continue;
+            }
+        }
+
+        if !effort_param_retried {
+            if let Some(field) = effort_field {
+                if effort_param_rejected(status, &error_body, field) {
+                    effort_param_retried = true;
+                    warn!("Provider rejected {}; retrying once without reasoning effort limit", field);
+                    if let Some(obj) = body_to_send.as_object_mut() {
+                        obj.remove(field);
+                        obj.insert(
+                            "max_tokens".to_string(),
+                            serde_json::json!(EFFORT_FALLBACK_MAX_TOKENS),
+                        );
+                    }
+                    continue;
+                }
             }
         }
 
@@ -690,6 +815,18 @@ fn rejected_sampling_field(body: &str) -> Option<&'static str> {
         Some("temperature")
     } else {
         None
+    }
+}
+
+fn effort_param_rejected(status: reqwest::StatusCode, body: &str, field: &str) -> bool {
+    if !matches!(status.as_u16(), 400 | 422) {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    if field == "output_config" {
+        lower.contains("output_config") || lower.contains("effort")
+    } else {
+        lower.contains(field)
     }
 }
 
@@ -858,10 +995,27 @@ fn process_sse_payload(
 }
 
 async fn parse_sse_stream(
+    response: reqwest::Response,
+    provider: &LLMProvider,
+    progress: Option<&SummaryProgressState>,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<LlmCompletion, String> {
+    parse_sse_stream_with_idle_timeout(
+        response,
+        provider,
+        progress,
+        cancellation_token,
+        STREAM_IDLE_TIMEOUT_DURATION,
+    )
+    .await
+}
+
+async fn parse_sse_stream_with_idle_timeout(
     mut response: reqwest::Response,
     provider: &LLMProvider,
     progress: Option<&SummaryProgressState>,
     cancellation_token: Option<&CancellationToken>,
+    idle_timeout: Duration,
 ) -> Result<LlmCompletion, String> {
     let is_anthropic = provider.is_anthropic_protocol();
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
@@ -872,19 +1026,29 @@ async fn parse_sse_stream(
     let mut saw_any_event = false;
 
     loop {
-        let next_chunk = response.chunk();
-        let chunk = if let Some(token) = cancellation_token {
-            tokio::select! {
-                biased;
-                _ = token.cancelled() => return Err("Summary generation was cancelled".to_string()),
-                c = next_chunk => c.map_err(|e| format!("读取大模型流式响应失败：{}", e))?,
+        let next_chunk = async {
+            if let Some(token) = cancellation_token {
+                tokio::select! {
+                    biased;
+                    _ = token.cancelled() => Err("Summary generation was cancelled".to_string()),
+                    c = response.chunk() => c.map_err(|e| format!("读取大模型流式响应失败：{}", e)),
+                }
+            } else {
+                response
+                    .chunk()
+                    .await
+                    .map_err(|e| format!("读取大模型流式响应失败：{}", e))
             }
-        } else {
-            next_chunk
-                .await
-                .map_err(|e| format!("读取大模型流式响应失败：{}", e))?
         };
 
+        let chunk = tokio::time::timeout(idle_timeout, next_chunk)
+            .await
+            .map_err(|_| {
+                format!(
+                    "大模型流式响应超过 {} 秒未收到数据，已中止等待",
+                    idle_timeout.as_secs().max(1)
+                )
+            })??;
         let Some(bytes) = chunk else {
             break;
         };
@@ -1716,6 +1880,130 @@ mod tests {
         .unwrap();
         server.await.unwrap();
         assert_eq!(completion.content, "Fallback OK");
+    }
+
+    #[test]
+    fn effort_rejection_requires_client_error_mentioning_param() {
+        assert!(effort_param_rejected(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error":{"message":"Extra inputs are not permitted: output_config"}}"#,
+            "output_config",
+        ));
+        assert!(effort_param_rejected(
+            reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"error":{"message":"invalid effort value"}}"#,
+            "output_config",
+        ));
+        assert!(!effort_param_rejected(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"error":{"message":"output_config backend crash"}}"#,
+            "output_config",
+        ));
+        assert!(!effort_param_rejected(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"error":{"message":"invalid model"}}"#,
+            "output_config",
+        ));
+    }
+
+    #[tokio::test]
+    async fn anthropic_effort_rejection_retries_without_output_config_and_with_larger_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            let body = request_json(&req);
+            assert_eq!(body["output_config"]["effort"], "low");
+            assert_eq!(body["max_tokens"], 16_384);
+
+            let reject_body = br#"{"error":{"message":"unknown parameter output_config"}}"#;
+            let h1 = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reject_body.len()
+            );
+            stream.write_all(h1.as_bytes()).await.unwrap();
+            stream.write_all(reject_body).await.unwrap();
+            stream.flush().await.unwrap();
+            drop(stream);
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let req = read_http_request(&mut stream).await;
+            let body = request_json(&req);
+            assert!(body.get("output_config").is_none());
+            assert_eq!(body["max_tokens"], EFFORT_FALLBACK_MAX_TOKENS);
+
+            let ok_body = br#"{"content":[{"type":"text","text":"[]"}]}"#;
+            let h2 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                ok_body.len()
+            );
+            stream.write_all(h2.as_bytes()).await.unwrap();
+            stream.write_all(ok_body).await.unwrap();
+            stream.flush().await.unwrap();
+        });
+
+        let endpoint = format!("http://{address}");
+        let completion = generate_summary_with_effort(
+            &Client::new(),
+            &LLMProvider::CustomAnthropic,
+            "model",
+            "sk-test",
+            "system",
+            "user",
+            None,
+            Some(&endpoint),
+            Some(16_384),
+            Some(0.1),
+            None,
+            None,
+            None,
+            None,
+            "low",
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(completion.content, "[]");
+    }
+
+    #[tokio::test]
+    async fn sse_idle_timeout_aborts_stalled_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _req = read_http_request(&mut stream).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: message_start\ndata: {\"type\":\"message_start\"}\n\n",
+                )
+                .await
+                .unwrap();
+            stream.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(800)).await;
+        });
+
+        let response = Client::new()
+            .post(format!("http://{address}/v1/messages"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+
+        let err = parse_sse_stream_with_idle_timeout(
+            response,
+            &LLMProvider::CustomAnthropic,
+            None,
+            None,
+            Duration::from_millis(80),
+        )
+        .await
+        .expect_err("silent stream should time out");
+        assert!(err.contains("未收到数据"), "unexpected error: {err}");
+        server.abort();
     }
 }
 

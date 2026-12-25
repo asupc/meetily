@@ -1,6 +1,8 @@
 use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
-use crate::summary::llm_client::{generate_summary, LLMProvider};
+use crate::summary::llm_client::{
+    generate_summary_with_effort, LLMProvider, SummaryProgressState,
+};
 use chrono::Utc;
 use log::{info, warn};
 use reqwest::Client;
@@ -8,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Connection, SqlitePool};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -16,6 +19,8 @@ use tokio_util::sync::CancellationToken;
 const MAX_SEGMENTS_PER_BATCH: usize = 60;
 const MAX_CHARS_PER_BATCH: usize = 6000;
 const PROOFREAD_CONCURRENCY: usize = 4;
+const PROOFREAD_MAX_TOKENS: u32 = 16_384;
+const PROOFREAD_REASONING_EFFORT: &str = "low";
 
 static ACTIVE_PROOFREAD_TOKEN: LazyLock<Mutex<Option<CancellationToken>>> =
     LazyLock::new(|| Mutex::new(None));
@@ -207,6 +212,46 @@ pub(crate) fn parse_proofread_updates(
     Ok(updates)
 }
 
+fn lcs_length(a: &[char], b: &[char]) -> usize {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    let (cols, rows) = if a.len() >= b.len() { (b, a) } else { (a, b) };
+    let mut prev = vec![0usize; cols.len() + 1];
+    let mut curr = vec![0usize; cols.len() + 1];
+    for &rc in rows {
+        curr[0] = 0;
+        for (j, &cc) in cols.iter().enumerate() {
+            curr[j + 1] = if rc == cc {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(curr[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[cols.len()]
+}
+
+/// Reject degenerate outputs (whole-paragraph rewrites, hallucinated continuations, or
+/// corrupted streams) before overwriting ASR text. Terminology fixes only touch a few words.
+pub(crate) fn is_plausible_correction(original: &str, corrected: &str) -> bool {
+    let orig: Vec<char> = original.trim().chars().collect();
+    let corr: Vec<char> = corrected.trim().chars().collect();
+    if orig.is_empty() || corr.is_empty() || orig == corr {
+        return false;
+    }
+    let max_allowed_diff = (orig.len() / 3).max(15);
+    if orig.len().abs_diff(corr.len()) > max_allowed_diff {
+        return false;
+    }
+    if orig.len().min(corr.len()) <= 12 {
+        return true;
+    }
+    let lcs = lcs_length(&orig, &corr);
+    2 * lcs * 100 >= (orig.len() + corr.len()) * 65
+}
+
 fn build_prompts(
     industry_names: &[String],
     vocabulary: &[String],
@@ -214,15 +259,15 @@ fn build_prompts(
     batch: &[TranscriptRow],
 ) -> (String, String) {
     let system_prompt = r#"你是一名专业的中文及中英混合会议语音转录术语校对助手。
-你的唯一任务是根据用户提供的行业背景与行业术语词表，纠正语音识别（ASR）文本中的专业术语错误、英文缩写误拼、中英混说误识别和同音/近音错别字。
+你的唯一任务是根据用户提供的行业背景与术语词表，纠正语音识别（ASR）文本中明确的专业术语误识别、英文缩写拼写错误与同音误写。
 
 必须严格遵守以下规则：
-1. 只修正明显的专业术语、缩写、产品/系统代号、专有名词及词表映射（如 "误写 => 正确术语"）对应的错误。
-2. 严禁改写原意、总结、润色口语、合并或拆分段落、增删无关内容。
-3. 严禁修改没有术语错误的片段。
-4. 必须严格输出合法 JSON 数组，不要包含任何解释说明或 Markdown 文本。
-5. 输出格式为：[{"i": 0, "t": "修正后的完整该段文本"}]，其中 i 为输入数组中的整数索引。
-6. **只输出文本确实发生了修改的片段；没有改动的片段一律禁止输出，严禁把未修改的原文原样放进 JSON 里凑数！**如果本批次没有任何片段需要修改，直接输出 []。"#
+1. 只修正有明确把握的术语错误：原文与某个标准术语（或给定映射中的误写）在发音或拼写上高度相近，且替换后在语境中合理。典型正确修改如："Foup" -> "FOUP"、"OHB" -> "OHT"、"迈斯" -> "MES"。
+2. 宁缺毋滥，严禁硬凑词表：不确定、发音差距大或按日常语境说得通的词一律不改。严禁把普通中文口语词（如"你们""后面""搜索""这个"）替换成英文缩写；严禁把无关英文单词（如"NOT"）替换成词表中的其他术语。
+3. 除被修正的词语本身外，严禁改动其他任何文字：不得润色、改写、补全半句、增删标点或调整语序，保持原文措辞与长度基本不变。
+4. 词表中带 > 或 => 的条目（如 "MASS>MES"）为指定纠错映射，仅在原文出现该误写或高度近音词且符合语境时应用。
+5. 必须严格输出合法 JSON 数组，不要包含任何解释说明或 Markdown 文本。
+6. 输出格式为：[{"i": 0, "t": "修正后的完整该段文本"}]，其中 i 为输入数组中的整数索引；只输出确实发生修改的片段，未修改的片段一律不输出；没有任何修改时直接输出 []。"#
         .to_string();
 
     let industries_line = if industry_names.is_empty() {
@@ -438,9 +483,6 @@ pub async fn proofread_meeting_transcripts(
         model_name,
         custom_openai_endpoint,
         custom_openai_api_key,
-        custom_openai_max_tokens,
-        custom_openai_temperature,
-        custom_openai_top_p,
     ) = if provider.is_custom() {
         match SettingsRepository::get_custom_openai_config(pool).await {
             Ok(Some(cfg)) => {
@@ -461,9 +503,6 @@ pub async fn proofread_meeting_transcripts(
                     resolved_model,
                     Some(cfg.endpoint),
                     cfg.api_key,
-                    cfg.max_tokens.map(|t| t as u32),
-                    cfg.temperature,
-                    cfg.top_p,
                 )
             }
             Ok(None) => {
@@ -475,9 +514,6 @@ pub async fn proofread_meeting_transcripts(
         (
             provider.clone(),
             model_config.model.trim().to_string(),
-            None,
-            None,
-            None,
             None,
             None,
         )
@@ -529,6 +565,10 @@ pub async fn proofread_meeting_transcripts(
 
     // Outer Ok(Err(msg)) = fatal LLM/IO error; inner None = parse failed (skip batch).
     type BatchOutcome = Option<Vec<(String, String)>>;
+    let batch_progress: Vec<Arc<SummaryProgressState>> = batches
+        .iter()
+        .map(|_| Arc::new(SummaryProgressState::new("术语校对")))
+        .collect();
     let mut join_set: JoinSet<Result<(usize, BatchOutcome), String>> = JoinSet::new();
     for (batch_idx, batch) in batches.iter().enumerate() {
         let batch_owned: Vec<TranscriptRow> = batch.to_vec();
@@ -540,13 +580,11 @@ pub async fn proofread_meeting_transcripts(
         let api_key = final_api_key.clone();
         let ollama_endpoint = ollama_endpoint.clone();
         let custom_openai_endpoint = custom_openai_endpoint.clone();
-        let custom_openai_max_tokens = custom_openai_max_tokens;
-        let temperature = custom_openai_temperature.or(Some(0.1));
-        let custom_openai_top_p = custom_openai_top_p;
         let app_data_dir = app_data_dir.clone();
         let industries = Arc::clone(&clean_industries);
         let vocab = Arc::clone(&clean_vocab);
         let meeting_ctx = clean_meeting_context.clone();
+        let progress_state = Arc::clone(&batch_progress[batch_idx]);
 
         join_set.spawn(async move {
             let _permit = tokio::select! {
@@ -565,7 +603,7 @@ pub async fn proofread_meeting_transcripts(
                 &batch_owned,
             );
 
-            let completion = generate_summary(
+            let completion = generate_summary_with_effort(
                 &client,
                 &provider,
                 &model_name,
@@ -574,11 +612,13 @@ pub async fn proofread_meeting_transcripts(
                 &user_prompt,
                 ollama_endpoint.as_deref(),
                 custom_openai_endpoint.as_deref().map(String::as_str),
-                custom_openai_max_tokens,
-                temperature,
-                custom_openai_top_p,
+                Some(PROOFREAD_MAX_TOKENS),
+                Some(0.1),
+                None,
                 app_data_dir.as_ref(),
                 Some(&cancel_token),
+                Some(progress_state.as_ref()),
+                PROOFREAD_REASONING_EFFORT,
             )
             .await
             .map_err(|e| {
@@ -595,11 +635,20 @@ pub async fn proofread_meeting_transcripts(
                         .into_iter()
                         .filter_map(|(local_idx, text)| {
                             let row = &batch_owned[local_idx];
-                            if row.transcript.trim() != text {
-                                Some((row.id.clone(), text))
-                            } else {
-                                None
+                            if row.transcript.trim() == text {
+                                return None;
                             }
+                            if !is_plausible_correction(&row.transcript, &text) {
+                                warn!(
+                                    "Batch {} seg {}: discarding implausible proofread rewrite ({} -> {} chars)",
+                                    batch_idx + 1,
+                                    local_idx,
+                                    row.transcript.chars().count(),
+                                    text.chars().count()
+                                );
+                                return None;
+                            }
+                            Some((row.id.clone(), text))
                         })
                         .collect();
                     Ok((batch_idx, Some(pairs)))
@@ -618,37 +667,75 @@ pub async fn proofread_meeting_transcripts(
     let mut pending_updates: Vec<(String, String)> = Vec::new();
     let mut done_batches = 0usize;
     let mut skipped_batches = 0usize;
-    while let Some(joined) = join_set.join_next().await {
-        if cancel_token.is_cancelled() {
-            join_set.abort_all();
-            return Err("已取消术语校对".to_string());
-        }
-        match joined {
-            Ok(Ok((_idx, outcome))) => {
-                match outcome {
-                    Some(mut updates) => pending_updates.append(&mut updates),
-                    None => skipped_batches += 1,
+    let mut ticker = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(1500),
+        Duration::from_millis(1500),
+    );
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel_token.cancelled() => {
+                join_set.abort_all();
+                return Err("已取消术语校对".to_string());
+            }
+            joined = join_set.join_next() => {
+                let Some(joined) = joined else {
+                    break;
+                };
+                if cancel_token.is_cancelled() {
+                    join_set.abort_all();
+                    return Err("已取消术语校对".to_string());
                 }
+                match joined {
+                    Ok(Ok((_idx, outcome))) => {
+                        match outcome {
+                            Some(mut updates) => pending_updates.append(&mut updates),
+                            None => skipped_batches += 1,
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        join_set.abort_all();
+                        return Err(err);
+                    }
+                    Err(join_err) => {
+                        join_set.abort_all();
+                        return Err(format!("术语校对并发任务异常终止：{}", join_err));
+                    }
+                }
+                done_batches += 1;
+                let pct = ((done_batches * 90) / total_batches.max(1) + 5).min(95) as u8;
+                emit_progress(
+                    &app,
+                    &meeting_id,
+                    done_batches,
+                    total_batches,
+                    pct,
+                    format!("术语校对进行中（已完成 {}/{} 批）...", done_batches, total_batches),
+                );
             }
-            Ok(Err(err)) => {
-                join_set.abort_all();
-                return Err(err);
-            }
-            Err(join_err) => {
-                join_set.abort_all();
-                return Err(format!("术语校对并发任务异常终止：{}", join_err));
+            _ = ticker.tick(), if done_batches < total_batches => {
+                let (mut visible_chars, mut thinking_chars) = (0usize, 0usize);
+                for state in &batch_progress {
+                    let (_, visible, thinking) = state.snapshot();
+                    visible_chars += visible;
+                    thinking_chars += thinking;
+                }
+                let pct = ((done_batches * 90) / total_batches.max(1) + 5).min(95) as u8;
+                emit_progress(
+                    &app,
+                    &meeting_id,
+                    done_batches,
+                    total_batches,
+                    pct,
+                    format!(
+                        "术语校对进行中（已完成 {}/{} 批 · 已输出 {} 字 / 思考 {} 字）...",
+                        done_batches, total_batches, visible_chars, thinking_chars
+                    ),
+                );
             }
         }
-        done_batches += 1;
-        let pct = ((done_batches * 90) / total_batches.max(1) + 5).min(95) as u8;
-        emit_progress(
-            &app,
-            &meeting_id,
-            done_batches,
-            total_batches,
-            pct,
-            format!("术语校对进行中（已完成 {}/{} 批）...", done_batches, total_batches),
-        );
     }
 
     if cancel_token.is_cancelled() {
@@ -778,6 +865,30 @@ mod tests {
         assert_eq!(parsed, vec![(1, "DMP 系统".to_string())]);
     }
 
+    #[test]
+    fn test_is_plausible_correction_accepts_term_fixes_and_rejects_rewrites() {
+        // Short abbreviations / single-term replacements pass
+        assert!(is_plausible_correction("mas", "MES"));
+        assert!(is_plausible_correction("迈遁", "MES"));
+        // Normal multi-term fix inside a longer sentence passes
+        assert!(is_plausible_correction(
+            "今天讨论 Foup 搬送和 MASS 派工接口的问题，以及良率数据上报流程是否正常",
+            "今天讨论 FOUP 搬送和 MES 派工接口的问题，以及良率数据上报流程是否正常"
+        ));
+        // Unchanged / empty rejected
+        assert!(!is_plausible_correction("保持不变", "保持不变"));
+        assert!(!is_plausible_correction("保持不变", "   "));
+
+        // Whole-paragraph hallucination with similar length rejected
+        let orig = "这个接口调完之后会把数据同步到数据库里面去，然后机台那边收到回报以后再继续往下走下一步的流程";
+        let corrupt = "对呀佛祖一化四果诸此形象慈悲为怀普度众生一切有为法如梦幻泡影如露亦如电应作如是观因缘和合而生";
+        assert!(!is_plausible_correction(orig, corrupt));
+
+        // Severe truncation / expansion rejected
+        assert!(!is_plausible_correction(orig, "调完接口继续走"));
+        assert!(!is_plausible_correction(orig, &format!("{}{}", orig, orig)));
+    }
+
     #[tokio::test]
     async fn test_apply_updates_preserves_timestamps_and_speakers() {
         let pool = SqlitePoolOptions::new()
@@ -842,4 +953,5 @@ mod tests {
                 .unwrap();
         assert_eq!(untouched.0, "保持不变的段落");
     }
+
 }
