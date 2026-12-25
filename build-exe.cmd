@@ -33,10 +33,11 @@ exit /b %ERRORLEVEL%
 :build
 pushd "%ROOT_DIR%" || exit /b 1
 
+rem TARGET is only used for the externalBin sidecar filename suffix; omitting --target shares target/ with tauri dev
 set "TARGET=x86_64-pc-windows-msvc"
 set "CARGO_TARGET_DIR=%CD%\target"
 set "BIN_DIR=%CD%\frontend\src-tauri\binaries"
-set "RELEASE_DIR=%CARGO_TARGET_DIR%\%TARGET%\release"
+set "RELEASE_DIR=%CARGO_TARGET_DIR%\release"
 set "NEXT_TELEMETRY_DISABLED=1"
 
 set "STEP=MSVC and build tools"
@@ -140,14 +141,14 @@ set "STEP=llama-helper (release, %RESOLVED_BACKEND%)"
 echo [2/3] %STEP%
 cd /d "%ROOT_DIR%" || goto :failed
 set "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE"
-cargo build --locked -p llama-helper --release --target %TARGET% %LLAMA_FEATURE_ARGS% || goto :failed
+cargo build --locked -p llama-helper --release %LLAMA_FEATURE_ARGS% || goto :failed
 if not exist "%BIN_DIR%\" mkdir "%BIN_DIR%" || goto :failed
 copy /y "%RELEASE_DIR%\llama-helper.exe" "%BIN_DIR%\llama-helper-%TARGET%.exe" >nul || goto :failed
 
 set "STEP=Tauri NSIS installer (release, %RESOLVED_BACKEND%)"
 echo [3/3] %STEP%
 cd /d "%ROOT_DIR%frontend" || goto :failed
-call npx.cmd --yes pnpm@9.15.9 exec tauri build --ci --no-sign --target %TARGET% --bundles nsis -- --locked %TAURI_FEATURE_ARGS% || goto :failed
+call npx.cmd --yes pnpm@9.15.9 exec tauri build --ci --no-sign --bundles nsis -- --locked %TAURI_FEATURE_ARGS% || goto :failed
 
 echo.
 echo Installer directory: "%RELEASE_DIR%\bundle\nsis"
