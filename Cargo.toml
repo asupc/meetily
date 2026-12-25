@@ -31,3 +31,8 @@ debug-assertions = false
 
 [profile.test.package.knf-rs-sys]
 debug-assertions = false
+
+# Scope llama-helper's size optimization to its package only; Cargo forbids per-package lto
+[profile.release.package.llama-helper]
+codegen-units = 1
+opt-level = "s"  # Optimize for size for faster loading
