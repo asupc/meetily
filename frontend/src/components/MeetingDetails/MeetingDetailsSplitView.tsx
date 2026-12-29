@@ -188,7 +188,7 @@ export function MeetingDetailsSplitView({
           forceMount
           className={
             effectiveShowSummary
-              ? 'hw-panel mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden rounded-none border-0 md:rounded-[4px] md:border'
+              ? 'hw-panel mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden rounded-none border-0 md:rounded-[4px] md:border md:data-[state=inactive]:flex'
               : 'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:hidden'
           }
           {...summaryPanelProps}
